@@ -427,8 +427,8 @@
     "use strict";
     /* ================================================================
        悦悦爆金币 · 装机版
-       与预览版同一套玩法与规则，区别是全部数据保存在这台手机本地：
-       题库内置、判题在本机即时完成、记录不经过任何服务器。
+       与预览版同一套玩法与规则：题库内置、判题在本机即时完成；
+       学习记录会自动同步到家长端，方便爸爸妈妈查看进度。
        ================================================================ */
 
     /* ---------------- 题库索引 ---------------- */
@@ -1987,7 +1987,7 @@
       } else {
         h += '<p style="padding:24px 0;font-size:14px;color:var(--dim)">还没有金币记录。</p>';
       }
-      h += "</section></div>";
+      h += '</section><p class="page-sub" style="margin-top:16px">学习记录会自动同步到家长端，方便爸爸妈妈查看进度。</p></div>';
       return h;
     }
 
@@ -2238,6 +2238,160 @@
     } else {
       render();
     }
+</script>
+<script>
+/* ================================================================
+   悦悦爆金币 · 自动回传模块（v2 新增，独立追加，不改原有逻辑）
+   作用：把学习统计（题数/对错/用时/错题数/金币/进度）定时发回
+   家长查看端。只读本地记录；失败静默；不阻塞做题、不弹窗、
+   不改变任何界面与规则。
+   ================================================================ */
+(function () {
+  "use strict";
+  /* ---- 部署配置（只改这两行）---- */
+  var SYNC_BASE = "https://baobao888.duckdns.org:8443/yue-sync-7f3a/"; // 回传基地址，须以 / 结尾
+  var SYNC_TOKEN = "enHXoBI5JPDqzzVCVcb6Pd5xACIjYNK7"; // 与服务端 server.py 的 SYNC_TOKEN 一致，部署时生成
+
+  var DEVICE_KEY = "yueyue-sync-device-v1";
+  var PENDING_KEY = "yueyue-sync-pending-v1";
+
+  function deviceId() {
+    try {
+      var id = localStorage.getItem(DEVICE_KEY);
+      if (id) return id;
+      var buf = new Uint8Array(9);
+      if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(buf);
+      else for (var i = 0; i < buf.length; i++) buf[i] = Math.floor(Math.random() * 256);
+      id = "dev-" + Array.prototype.map.call(buf, function (b) { return ("0" + b.toString(16)).slice(-2); }).join("");
+      localStorage.setItem(DEVICE_KEY, id);
+      return id;
+    } catch (e) { return "dev-ephemeral"; }
+  }
+
+  /* ---- 从现有本地记录构造快照（只调用现有状态读取函数 / 读 store）---- */
+  function buildSnapshot() {
+    var today = todayStr();
+    var info = goalInfo(today);
+    var attempts = (store.attempts || []).slice().sort(function (a, b) { return a.at - b.at; });
+
+    var byDay = {};
+    var tTimes = [];
+    attempts.forEach(function (a) {
+      var rec = byDay[a.day] || (byDay[a.day] = { done: 0, correct: 0 });
+      rec.done += 1;
+      if (a.correct) rec.correct += 1;
+      if (a.day === today) tTimes.push(a.at);
+    });
+    var tRec = byDay[today] || { done: 0, correct: 0 };
+    var tDone = tRec.done, tCorrect = tRec.correct;
+
+    // 今日达标时间：与记录页同一口径（第 target 题的完成时刻）
+    var tReached = null;
+    if (info.dailyTarget > 0 && tTimes.length >= info.dailyTarget) tReached = shTime(tTimes[info.dailyTarget - 1]);
+    // 用时：本地无逐题计时，用「首题→末题」跨度近似（分钟）
+    var tMinutes = tTimes.length >= 2 ? Math.max(0, Math.round((tTimes[tTimes.length - 1] - tTimes[0]) / 60000)) : 0;
+
+    // 本周达标时间：与记录页同一口径（累计达标且练习天数达标的那一题时刻）
+    var mode = store.settings && store.settings.mode === "holiday" ? "holiday" : "school";
+    var practiceDows = mode === "holiday" ? [0, 1, 2, 3, 4, 5, 6] : [5, 6, 0];
+    var practiceTarget = mode === "holiday" ? 7 : 3;
+    var span = weekDays(today);
+    var wk = attempts.filter(function (a) { return a.day >= span[0] && a.day <= span[6]; });
+    var cum = 0, seen = {}, wReached = null;
+    for (var i = 0; i < wk.length; i++) {
+      cum += 1;
+      var dow = new Date(dayToMs(wk[i].day)).getUTCDay();
+      if (practiceDows.indexOf(dow) >= 0) seen[wk[i].day] = true;
+      if (cum >= info.weekTarget && Object.keys(seen).length >= practiceTarget) { wReached = shDateTime(wk[i].at); break; }
+    }
+
+    // 到期待复习错题数
+    var due = 0;
+    var wb = store.wrongBook || {};
+    Object.keys(wb).forEach(function (qid) {
+      var w = wb[qid];
+      if (w && w.nextDueDay && w.nextDueDay <= today) due += 1;
+    });
+
+    // 最近 30 天（含无练习日，补 0），日期升序
+    var history = [];
+    for (var n = 29; n >= 0; n--) {
+      var d = addDays(today, -n);
+      var r = byDay[d];
+      history.push({ date: d, done: r ? r.done : 0, correct: r ? r.correct : 0, wrong: r ? r.done - r.correct : 0 });
+    }
+
+    return {
+      deviceId: deviceId(),
+      sentAt: new Date().toISOString(),
+      today: {
+        date: today, target: info.dailyTarget,
+        done: tDone, correct: tCorrect, wrong: tDone - tCorrect,
+        minutes: tMinutes, reachedAt: tReached,
+        coinsEarned: earnedOn(today)
+      },
+      week: { done: info.weekDone, target: info.weekTarget, reachedAt: wReached },
+      coins: { balance: coinBalance() },
+      dueWrong: due,
+      history: history
+    };
+  }
+
+  var inFlight = false;
+  function send() {
+    if (inFlight) return;
+    var payload;
+    try { payload = buildSnapshot(); } catch (e) { return; }
+    inFlight = true;
+    try {
+      fetch(SYNC_BASE + "sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Sync-Token": SYNC_TOKEN },
+        body: JSON.stringify(payload),
+        keepalive: true
+      }).then(function (res) {
+        inFlight = false;
+        try {
+          if (res && res.ok) localStorage.removeItem(PENDING_KEY);
+          else localStorage.setItem(PENDING_KEY, "1");
+        } catch (e) { /* 忽略 */ }
+      }).catch(function () {
+        inFlight = false;
+        try { localStorage.setItem(PENDING_KEY, "1"); } catch (e) { /* 忽略 */ }
+      });
+    } catch (e) {
+      inFlight = false;
+      try { localStorage.setItem(PENDING_KEY, "1"); } catch (e2) { /* 忽略 */ }
+    }
+  }
+
+  /* ---- 触发时机 ---- */
+  // 1) 启动后 3 秒发一次（若上次有待发标记，这一次即补发）
+  setTimeout(send, 3000);
+
+  // 2) 每完成一题：轮询本地记录签名，变化后防抖 5 秒再发（只读观察，不动原有函数）
+  function signature() {
+    try {
+      var a = store.attempts || [], l = store.ledger || [];
+      return a.length + ":" + l.length + ":" + (a.length ? a[a.length - 1].at : 0);
+    } catch (e) { return ""; }
+  }
+  var lastSig = signature(), debounce = null;
+  setInterval(function () {
+    var s = signature();
+    if (s && s !== lastSig) {
+      lastSig = s;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(send, 5000);
+    }
+  }, 2500);
+
+  // 3) 切后台时立即发一次
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "hidden") send();
+  });
+  window.addEventListener("pagehide", function () { send(); });
+})();
 </script>
   </body>
 </html>
