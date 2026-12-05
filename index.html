@@ -564,6 +564,9 @@
       t = t.replace(/\\le/g, "≤").replace(/\\ge/g, "≥");
       t = t.replace(/<=/g, "≤").replace(/>=/g, "≥");
       t = t.replace(/（/g, "(").replace(/）/g, ")").replace(/，/g, ",");
+      t = t.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); });
+      t = t.replace(/｛/g, "{").replace(/｝/g, "}").replace(/［/g, "[").replace(/］/g, "]").replace(/【/g, "[").replace(/】/g, "]");
+      t = t.replace(/、/g, ",").replace(/；/g, ";").replace(/：/g, ":").replace(/．/g, ".").replace(/／/g, "/").replace(/－/g, "-").replace(/＋/g, "+").replace(/＝/g, "=");
       t = t.replace(/\$/g, "");
       t = t.replace(/^\{x\|/, "").replace(/^\{/, "").replace(/\}$/, "");
       return t;
@@ -1750,7 +1753,7 @@
       } else if (cur.parts) {
         h += '<div class="parts">';
         cur.parts.forEach(function (part, pi) {
-          h += '<div class="part"><p class="part-prompt"><span class="step-no num">第 ' + (pi + 1) + " 步</span>" + mathSpan(part.prompt) + "</p>";
+          h += '<div class="part"><p class="part-prompt"><span class="step-no num">第 ' + (pi + 1) + " 步</span>" + mathSpan(String(part.prompt).replace(/^第[0-9０-９一二三四五六七八九十]+步[：:]\s*/, "")) + "</p>";
           if (part.kind === "choice" && part.options) {
             h += '<div class="opts" role="radiogroup" aria-label="第 ' + (pi + 1) + ' 步选项">';
             part.options.forEach(function (opt, oi) {
