@@ -252,6 +252,18 @@
       .part .opts { margin-top: 8px; gap: 8px; }
       .part .fill-input { margin-top: 8px; padding: 10px 16px; }
       .q-submit { margin-top: 24px; }
+      /* 左右滑手势 + 大按钮防误触 */
+      .btn-primary, .btn-dark { min-height: 54px; }
+      .opt { min-height: 56px; }
+      .q-card, .feedback { touch-action: pan-y; will-change: transform; }
+      .swipe-hint { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-radius: 16px; background: var(--accent-tint); padding: 10px 14px; font-size: 13px; line-height: 1.6; color: var(--accent-deep); }
+      .swipe-hint button { flex-shrink: 0; font-size: 13px; color: var(--accent-deep); padding: 6px 2px; }
+      .swipe-toast { position: fixed; left: 50%; bottom: 96px; transform: translateX(-50%) translateY(8px); z-index: 60; background: var(--text); color: #fff; border-radius: 999px; padding: 9px 18px; font-size: 14px; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s; white-space: nowrap; }
+      .swipe-toast.show { opacity: .92; transform: translateX(-50%) translateY(0); }
+      .review-banner { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; border-radius: 16px; background: var(--gold-tint); padding: 10px 14px; font-size: 13px; color: var(--gold-text); }
+      .review-banner button { flex-shrink: 0; border-radius: 999px; background: var(--surface); padding: 7px 14px; font-size: 13px; color: var(--text); }
+      .progress-line { margin-top: 8px; height: 6px; border-radius: 999px; background: var(--surface-soft); overflow: hidden; }
+      .progress-line div { height: 100%; border-radius: 999px; background: var(--accent); transition: width .3s ease; }
       .quiz-foot { margin-top: 16px; text-align: center; font-size: 12px; color: var(--faint); }
 
       .feedback { margin-top: 16px; }
@@ -1787,7 +1799,7 @@
 
     /* ----- 答题 ----- */
     function newQuizState() {
-      return { feedback: null, answeredItem: null, selected: null, fillText: "", partAnswers: [], confirmAbandon: false, coinPop: 0, showResult: false, celebrating: false };
+      return { feedback: null, answeredItem: null, selected: null, fillText: "", partAnswers: [], confirmAbandon: false, coinPop: 0, showResult: false, celebrating: false, reviewIndex: null };
     }
     function currentItemOf(sessState) { return sessState.items[sessState.index] || null; }
     function quizHTML() {
@@ -1797,10 +1809,16 @@
       var st = sess.state;
       if (!quiz) quiz = newQuizState();
       if (quiz.showResult || (st.finished && !quiz.feedback)) return resultHTML(sv);
-      var item = quiz.feedback && quiz.answeredItem ? quiz.answeredItem : currentItemOf(st);
+      var reviewing = quiz.reviewIndex != null && st.items[quiz.reviewIndex] && st.items[quiz.reviewIndex].answered;
+      var item = reviewing ? st.items[quiz.reviewIndex]
+        : quiz.feedback && quiz.answeredItem ? quiz.answeredItem : currentItemOf(st);
       if (!item) return '<p class="loading">正在准备题目…</p>';
       var cur = publicQuestion(item);
-      var fb = quiz.feedback;
+      var fb = reviewing ? null : quiz.feedback;
+      var reviewGiven = null;
+      if (reviewing) {
+        try { reviewGiven = cur.type === "steps" ? JSON.parse(item.given || "[]") : item.given; } catch (e) { reviewGiven = item.given; }
+      }
 
       var h = '<div class="anim-page">';
       h += '<header class="quiz-head">'
@@ -1817,6 +1835,12 @@
         else h += "<span></span>";
       });
       h += "</div>";
+      h += '<div class="progress-line" aria-hidden="true"><div style="width:' + Math.round((answeredCount / Math.max(1, st.items.length)) * 100) + '%"></div></div>';
+      if (reviewing) {
+        h += '<div class="review-banner"><span>回看第 ' + (quiz.reviewIndex + 1) + ' 题 · 只读，不能改答案（' + (item.correct ? "答对了" : "答错了") + '）</span><button type="button" data-action="back-current">返回当前题</button></div>';
+      } else if (!swipeHintSeen()) {
+        h += '<div class="swipe-hint"><span>左滑下一道 · 右滑回看上一道</span><button type="button" data-action="dismiss-swipe-hint">知道了</button></div>';
+      }
 
       if (fb && fb.streak >= 2) {
         h += '<div class="streak-row" aria-live="polite"><span class="streak-chip anim-streak" data-streak="' + fb.streak + '">连对 ' + fb.streak + " 题</span></div>";
@@ -1826,7 +1850,7 @@
         : cur.role === "variant" ? "同类变式 · 换个数字再练"
         : cur.role === "review" ? "错题复习" : null;
 
-      h += '<section class="card q-card">'
+      h += '<section class="card q-card" data-swipe-zone="1">'
         + '<div class="q-meta"><span>' + esc(cur.kp) + "</span><span aria-hidden=\"true\">·</span><span>" + esc(cur.difficulty) + "</span>"
         + (roleLabel ? '<span class="q-role">' + roleLabel + "</span>" : "") + "</div>"
         + '<div class="q-stem">' + mathSpan(cur.stem) + "</div>";
@@ -1838,14 +1862,16 @@
           if (fb) {
             if (opt === fb.answerDisplay) cls += " right";
             else if (quiz.selected === opt) cls += " wrong";
+          } else if (reviewing) {
+            if (reviewGiven === opt) cls += item.correct ? " right" : " wrong";
           } else if (quiz.selected === opt) cls += " sel";
-          h += '<button type="button" class="' + cls + '" role="radio" aria-checked="' + (quiz.selected === opt) + '" data-action="choose" data-value="' + esc(opt) + '"' + (fb ? " disabled" : "") + '>'
+          h += '<button type="button" class="' + cls + '" role="radio" aria-checked="' + (quiz.selected === opt) + '" data-action="choose" data-value="' + esc(opt) + '"' + ((fb || reviewing) ? " disabled" : "") + '>'
             + '<span class="letter num">' + "ABCD"[i] + "</span>" + mathSpan(opt) + "</button>";
         });
         h += "</div>";
       } else if (cur.type === "fill") {
         h += '<div style="margin-top:20px"><label class="fill-label" for="fill-answer">你的答案</label>'
-          + '<input id="fill-answer" class="fill-input" type="text" autocomplete="off" autocapitalize="off" value="' + esc(quiz.fillText) + '"' + (fb ? " disabled" : "") + ' placeholder="输入答案，如 3/4、[1,2)、x>2">'
+          + '<input id="fill-answer" class="fill-input" type="text" autocomplete="off" autocapitalize="off" value="' + esc(reviewing ? (reviewGiven || "") : quiz.fillText) + '"' + ((fb || reviewing) ? " disabled" : "") + ' placeholder="输入答案，如 3/4、[1,2)、x>2">'
           + '<p class="fill-hint">分数写 3/4，根号写 √，π 直接打 π；区间用 [1,2) 这样的写法。</p></div>';
       } else if (cur.parts) {
         h += '<div class="parts">';
@@ -1854,20 +1880,20 @@
           if (part.kind === "choice" && part.options) {
             h += '<div class="opts" role="radiogroup" aria-label="第 ' + (pi + 1) + ' 步选项">';
             part.options.forEach(function (opt, oi) {
-              var sel = quiz.partAnswers[pi] === opt;
-              h += '<button type="button" class="opt small' + (sel ? " sel" : "") + '" role="radio" aria-checked="' + sel + '" data-action="choose-part" data-part="' + pi + '" data-value="' + esc(opt) + '"' + (fb ? " disabled" : "") + '>'
+              var sel = reviewing ? (Array.isArray(reviewGiven) && reviewGiven[pi] === opt) : quiz.partAnswers[pi] === opt;
+              h += '<button type="button" class="opt small' + (sel ? " sel" : "") + '" role="radio" aria-checked="' + sel + '" data-action="choose-part" data-part="' + pi + '" data-value="' + esc(opt) + '"' + ((fb || reviewing) ? " disabled" : "") + '>'
                 + '<span class="letter num">' + "ABCD"[oi] + "</span>" + mathSpan(opt) + "</button>";
             });
             h += "</div>";
           } else {
-            h += '<input class="fill-input" type="text" autocomplete="off" autocapitalize="off" aria-label="第 ' + (pi + 1) + ' 步答案" data-part-input="' + pi + '" value="' + esc(quiz.partAnswers[pi] || "") + '"' + (fb ? " disabled" : "") + ' placeholder="这一步的答案">';
+            h += '<input class="fill-input" type="text" autocomplete="off" autocapitalize="off" aria-label="第 ' + (pi + 1) + ' 步答案" data-part-input="' + pi + '" value="' + esc(reviewing ? ((Array.isArray(reviewGiven) && reviewGiven[pi]) || "") : (quiz.partAnswers[pi] || "")) + '"' + ((fb || reviewing) ? " disabled" : "") + ' placeholder="这一步的答案">';
           }
           h += "</div>";
         });
         h += "</div>";
       }
 
-      if (!fb) {
+      if (!fb && !reviewing) {
         var canSubmit = cur.type === "choice" ? quiz.selected != null
           : cur.type === "fill" ? quiz.fillText.trim().length > 0
           : quiz.partAnswers.length > 0 && quiz.partAnswers.every(function (a) { return a != null && String(a).trim().length > 0; });
@@ -1877,7 +1903,7 @@
 
       if (fb && !quiz.celebrating) {
         registerSpeak("quiz-feedback", fb.steps);
-        h += '<section class="card feedback anim-fade' + (fb.correct ? " good" : "") + '" aria-live="polite">'
+        h += '<section class="card feedback anim-fade' + (fb.correct ? " good" : "") + '" data-swipe-zone="1" aria-live="polite">'
           + '<div class="fb-head"><p class="fb-title ' + (fb.correct ? "good" : "bad") + '">' + (fb.correct ? "答对了" : "这道还差一步") + "</p>"
           + (fb.coinsEarned > 0 ? '<span class="fb-coins num">+' + fb.coinsEarned + " 金币</span>" : "") + "</div>";
         if (!fb.correct) h += '<p class="fb-answer">正确答案：' + mathSpan(fb.answerDisplay) + "</p>";
@@ -1895,7 +1921,7 @@
         h += "</section>";
       }
 
-      h += '<p class="quiz-foot">' + (soundOn() ? "" : "已静音 · ") + "中途离开也没关系，回来从这一题继续。</p>";
+      h += '<p class="quiz-foot">' + (soundOn() ? "" : "已静音 · ") + "左滑下一道 · 右滑回看 · 中途离开回来从这一题继续。</p>";
       h += "</div>";
       return h;
     }
@@ -2121,6 +2147,48 @@
       var btn = appEl.querySelector('[data-action="submit"]');
       if (btn) btn.disabled = !can;
     }
+    var SWIPE_HINT_KEY = "yueyue-swipe-hint-v1";
+    function swipeHintSeen() { try { return localStorage.getItem(SWIPE_HINT_KEY) === "1"; } catch (e) { return true; } }
+    function markSwipeHintSeen() { try { localStorage.setItem(SWIPE_HINT_KEY, "1"); } catch (e) {} }
+    var swipeToastTimer = null;
+    function showSwipeToast(msg) {
+      var el = document.getElementById("swipe-toast");
+      if (!el) { el = document.createElement("div"); el.id = "swipe-toast"; el.className = "swipe-toast"; document.body.appendChild(el); }
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(swipeToastTimer);
+      swipeToastTimer = setTimeout(function () { el.classList.remove("show"); }, 1600);
+    }
+    function displayIndex() {
+      var sess = store.session; if (!sess || !quiz) return 0;
+      if (quiz.reviewIndex != null) return quiz.reviewIndex;
+      return quiz.feedback ? Math.max(0, sess.state.index - 1) : sess.state.index;
+    }
+    function swipeLeft() {
+      if (!quiz || view.name !== "quiz") return;
+      markSwipeHintSeen();
+      if (quiz.reviewIndex != null) {
+        var sess = store.session;
+        var nextIdx = quiz.reviewIndex + 1;
+        var curIdx = quiz.feedback ? sess.state.index - 1 : sess.state.index;
+        quiz.reviewIndex = nextIdx >= curIdx ? null : nextIdx;
+        setAppHTML(quizHTML(), true); window.scrollTo(0, 0); return;
+      }
+      if (quiz.feedback) { doNext(); return; }
+      showSwipeToast("先做完这道");
+      if (navigator.vibrate) navigator.vibrate(15);
+    }
+    function swipeRight() {
+      if (!quiz || view.name !== "quiz") return;
+      markSwipeHintSeen();
+      var sess = store.session; if (!sess) return;
+      var target = displayIndex() - 1;
+      if (target < 0 || !sess.state.items[target] || !sess.state.items[target].answered) {
+        showSwipeToast("前面没有做过的题了"); return;
+      }
+      quiz.reviewIndex = target;
+      setAppHTML(quizHTML(), true); window.scrollTo(0, 0);
+    }
     function enterQuiz() {
       quiz = newQuizState();
       var sess = store.session;
@@ -2164,7 +2232,7 @@
         awards: res.awards, variantQueued: res.variantQueued,
         answerDisplay: res.answerDisplay, steps: res.steps
       };
-      if (res.correct) sfxCorrect(); else sfxWrong();
+      if (res.correct) { sfxCorrect(); if (navigator.vibrate) navigator.vibrate(30); } else sfxWrong();
       if (res.coinsEarned > 0) {
         // 金币声在反馈渲染后轻轻响一下
         setTimeout(function () { sfxCoin(); }, 60);
@@ -2192,6 +2260,7 @@
       speechError = null;
       var sess = store.session;
       quiz.feedback = null;
+      quiz.reviewIndex = null;
       quiz.answeredItem = null;
       quiz.selected = null;
       quiz.fillText = "";
@@ -2281,6 +2350,8 @@
       }
       else if (action === "submit") { doSubmit(); }
       else if (action === "next") { doNext(); }
+      else if (action === "back-current") { if (quiz) { quiz.reviewIndex = null; setAppHTML(quizHTML(), true); window.scrollTo(0, 0); } }
+      else if (action === "dismiss-swipe-hint") { markSwipeHintSeen(); setAppHTML(quizHTML(), true); }
       else if (action === "abandon") {
         if (!quiz) return;
         if (quiz.confirmAbandon) {
@@ -2332,6 +2403,56 @@
         save();
         parentForm = { label: "", coinsText: "", msg: "已记录兑换", labelError: null };
         render(true);
+      }
+    });
+    var swipeState = null, suppressClickUntil = 0;
+    document.addEventListener("click", function (ev) {
+      if (Date.now() < suppressClickUntil) { ev.preventDefault(); ev.stopPropagation(); }
+    }, true);
+    document.addEventListener("touchstart", function (ev) {
+      if (view.name !== "quiz" || !quiz || ev.touches.length !== 1) { swipeState = null; return; }
+      var zone = ev.target.closest ? ev.target.closest("[data-swipe-zone]") : null;
+      if (!zone || ev.target.closest("input, textarea, select")) { swipeState = null; return; }
+      var t = ev.touches[0];
+      swipeState = { x: t.clientX, y: t.clientY, dx: 0, dy: 0, zone: zone, locked: null };
+    }, { passive: true });
+    document.addEventListener("touchmove", function (ev) {
+      if (!swipeState || ev.touches.length !== 1) return;
+      var t = ev.touches[0];
+      swipeState.dx = t.clientX - swipeState.x;
+      swipeState.dy = t.clientY - swipeState.y;
+      if (!swipeState.locked && (Math.abs(swipeState.dx) > 12 || Math.abs(swipeState.dy) > 12)) {
+        swipeState.locked = Math.abs(swipeState.dx) > Math.abs(swipeState.dy) * 1.2 ? "h" : "v";
+      }
+      if (swipeState.locked === "h") {
+        ev.preventDefault();
+        var dx = Math.max(-140, Math.min(140, swipeState.dx));
+        swipeState.zone.style.transition = "none";
+        swipeState.zone.style.transform = "translateX(" + (dx * 0.6) + "px) rotate(" + (dx / 60) + "deg)";
+      }
+    }, { passive: false });
+    document.addEventListener("touchend", function () {
+      if (!swipeState) return;
+      var st2 = swipeState; swipeState = null;
+      var zone = st2.zone;
+      function rebound() {
+        zone.style.transition = "transform .25s ease";
+        zone.style.transform = "";
+        setTimeout(function () { zone.style.transition = ""; }, 260);
+      }
+      if (st2.locked !== "h" || Math.abs(st2.dx) < 60) { rebound(); return; }
+      suppressClickUntil = Date.now() + 350;
+      var dir = st2.dx < 0 ? "left" : "right";
+      var willMove = dir === "right" || (quiz && (quiz.feedback || quiz.reviewIndex != null));
+      if (!willMove) { rebound(); swipeLeft(); return; }
+      zone.style.transition = "transform .18s ease, opacity .18s ease";
+      zone.style.transform = "translateX(" + (dir === "left" ? -90 : 90) + "px)";
+      zone.style.opacity = "0.35";
+      setTimeout(function () { if (dir === "left") swipeLeft(); else swipeRight(); }, 170);
+    }, { passive: true });
+    document.addEventListener("focusin", function (ev) {
+      if (view.name === "quiz" && ev.target && ev.target.classList && ev.target.classList.contains("fill-input")) {
+        setTimeout(function () { try { ev.target.scrollIntoView({ block: "center", behavior: "smooth" }); } catch (e) {} }, 320);
       }
     });
     document.addEventListener("input", function (ev) {
