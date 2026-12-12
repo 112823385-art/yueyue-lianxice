@@ -1031,6 +1031,99 @@
       if (picked.length < count) drain(restQueues);
       return picked;
     }
+
+    /* 每日闯关组卷：系统按题型+难度搭配，简单难混合、知识点轮转，不可自选。
+       难度口径：基础=简单，中等；分步大题(steps)作难档。30题≈基础18/中等12，
+       其中含约4道分步大题；到期错题最多占6道（先清错题），其余全是没答对过的新题，
+       新题不够时才按最近答对时间最久的补。顺序按 简单/简单/中等 交错排，不扎堆。 */
+    function composeDaily(day, total) {
+      var mastered = {}, lastRight = {};
+      store.attempts.forEach(function (a) {
+        if (a.correct) { mastered[a.qid] = true; lastRight[a.qid] = a.at; }
+      });
+      var due = Object.keys(store.wrongBook)
+        .map(function (qid) { return store.wrongBook[qid]; })
+        .filter(function (w) { return w.nextDueDay <= day && QUESTION_MAP.has(w.qid); })
+        .sort(function (a, b) { return a.nextDueDay < b.nextDueDay ? -1 : 1; })
+        .slice(0, 6);
+      var used = {};
+      due.forEach(function (w) { used[w.qid] = true; });
+      var need = total - due.length;
+      var all = [];
+      CHAPTERS.forEach(function (ch) { ch.questions.forEach(function (q) { all.push(q); }); });
+      var fresh = all.filter(function (q) { return !mastered[q.id] && !used[q.id]; });
+      var stale = all.filter(function (q) { return mastered[q.id] && !used[q.id]; })
+        .sort(function (a, b) { return (lastRight[a.id] || 0) - (lastRight[b.id] || 0); });
+      var pool = fresh.concat(stale);
+      // 目标配比（按 need 缩放）：中等约40%，分步大题约4道
+      var midTarget = Math.round(need * 0.4);
+      var stepsTarget = Math.min(4, Math.round(need / 7));
+      function pickFrom(list, count, taken) {
+        // 知识点轮转：同 kp 不连出
+        var byKp = {};
+        list.forEach(function (q) { if (!taken[q.id]) (byKp[q.kp] = byKp[q.kp] || []).push(q); });
+        Object.keys(byKp).forEach(function (k) { byKp[k] = shuffle(byKp[k]); });
+        var kps = shuffle(Object.keys(byKp)), out = [], moved = true;
+        while (out.length < count && moved) {
+          moved = false;
+          for (var i = 0; i < kps.length && out.length < count; i++) {
+            var q = byKp[kps[i]].shift();
+            if (q) { out.push(q); taken[q.id] = true; moved = true; }
+          }
+        }
+        return out;
+      }
+      var taken = {};
+      var steps = pickFrom(pool.filter(function (q) { return q.type === "steps"; }), stepsTarget, taken);
+      var mid = pickFrom(pool.filter(function (q) { return q.difficulty === "中等" && q.type !== "steps"; }),
+        Math.max(0, midTarget - steps.filter(function (q) { return q.difficulty === "中等"; }).length), taken);
+      var easy = pickFrom(pool.filter(function (q) { return q.difficulty !== "中等" && q.type !== "steps"; }),
+        need - steps.length - mid.length, taken);
+      if (easy.length + mid.length + steps.length < need) {
+        var extra = pickFrom(pool, need - easy.length - mid.length - steps.length, taken);
+        extra.forEach(function (q) { (q.difficulty === "中等" ? mid : easy).push(q); });
+      }
+      // 交错排：简单、简单、中等 轮转，分步大题均匀插入
+      easy = shuffle(easy); mid = shuffle(mid.concat(steps.filter(function (q) { return q.difficulty === "中等"; })));
+      var easySteps = steps.filter(function (q) { return q.difficulty !== "中等"; });
+      easy = shuffle(easy.concat(easySteps));
+      var seq = [], eTotal = easy.length, mTotal = mid.length, eDone = 0, mDone = 0;
+      while (easy.length || mid.length) {
+        var takeMid = mid.length && (!easy.length || (mDone + 1) / (mTotal + 1) <= (eDone + 1) / (eTotal + 1));
+        if (takeMid) { seq.push(mid.pop()); mDone++; }
+        else { seq.push(easy.pop()); eDone++; }
+      }
+      // 第一题不放大题，热身从选择/填空开始
+      if (seq.length > 2 && seq[0].type === "steps") {
+        var swapIdx = seq.findIndex(function (q, i) { return i > 0 && q.type !== "steps" && q.difficulty === seq[0].difficulty; });
+        if (swapIdx > 0) { var tmp = seq[0]; seq[0] = seq[swapIdx]; seq[swapIdx] = tmp; }
+      }
+      var items = due.map(function (w) { return makeItem(w.qid, "review"); }).filter(Boolean);
+      // 错题不扎堆在最前面：均匀插进序列
+      seq.forEach(function (q) { items.push(makeItem(q.id, "new")); });
+      return items.filter(Boolean).slice(0, total);
+    }
+    function dailyDoneToday(day) {
+      return store.attempts.filter(function (a) { return a.day === day && a.context === "daily"; }).length;
+    }
+    function startDaily(day) {
+      var existing = store.session;
+      if (existing && !existing.state.finished) return sessionView(existing);
+      var info = goalInfo(day);
+      var total = info.dailyTarget > 0 ? info.dailyTarget : 30;
+      if (existing && existing.kind === "daily" && existing.state.finished && existing.state.startedDay === day) {
+        return sessionView(existing);
+      }
+      var items = composeDaily(day, total);
+      if (!items.length) return sessionView(null);
+      var state = {
+        items: items, index: 0, streak: 0, bestStreak: 0, startedDay: day, retried: [],
+        finished: false, score: null, passed: null
+      };
+      store.session = { kind: "daily", chapterId: null, label: "今日闯关", state: state };
+      save();
+      return sessionView(store.session);
+    }
     function startGate(chapterId, day) {
       var existing = store.session;
       if (existing && !existing.state.finished && existing.kind === "gate" && existing.chapterId === chapterId) {
@@ -1108,11 +1201,12 @@
       item.correct = correct;
       item.given = given;
 
-      var context = sess.kind === "review" ? "review" : sess.kind === "practice" ? "practice" : (item.role === "new" ? "gate" : "retry");
+      var context = sess.kind === "review" ? "review" : sess.kind === "practice" ? "practice" : sess.kind === "daily" ? "daily" : (item.role === "new" ? "gate" : "retry");
       store.attempts.push({ qid: q.id, chapterId: hit.chapterId, kp: q.kp, correct: correct ? 1 : 0, context: context, day: day, at: Date.now() });
 
       var coinsEarned = 0;
-      if (correct) {
+      var firstCorrectEver = correct && store.attempts.filter(function (a) { return a.qid === q.id && a.correct; }).length === 1;
+      if (correct && (firstCorrectEver || item.role === "review")) {
         var base = item.role === "review" ? 5 : (item.role === "new" ? 2 : 3);
         var reason = item.role === "review" ? "错题复习答对" : (item.role === "new" ? "答对题目" : "订正答对");
         coinsEarned = awardCoins(day, base, reason);
@@ -1138,7 +1232,7 @@
         } else {
           store.wrongBook[q.id] = { qid: q.id, chapterId: hit.chapterId, kp: q.kp, stage: 0, nextDueDay: addDays(day, 7), wrongCount: 1, addedDay: day };
         }
-        if (sess.kind === "gate" && item.role === "new") {
+        if ((sess.kind === "gate" || sess.kind === "daily") && item.role === "new") {
           var retryItem = makeItem(q.id, "retry");
           if (retryItem) st.items.push(retryItem);
           st.retried.push(q.id);
@@ -1165,7 +1259,7 @@
         st.finished = true;
         var answered = st.items.filter(function (i) { return i.answered; });
         var newItems = answered.filter(function (i) { return i.role === "new"; });
-        var scored = sess.kind === "gate" ? newItems : answered;
+        var scored = (sess.kind === "gate" || sess.kind === "daily") ? newItems.concat(answered.filter(function (i) { return i.role === "review"; })) : answered;
         var right = scored.filter(function (i) { return i.correct; }).length;
         st.score = scored.length ? Math.round((right / scored.length) * 100) : 0;
         if (sess.kind === "gate" && sess.chapterId) {
@@ -1627,13 +1721,19 @@
       if (hasResumable) {
         h += '<button type="button" class="btn-primary" data-action="resume">继续上次练习 · ' + esc(sess.chapterTitle || "") + " 第 " + (sess.index + 1) + " 题</button>";
       }
-      if (home.dueReviewCount > 0) {
-        h += '<button type="button" class="' + (hasResumable ? "btn-outline" : "btn-primary") + '" data-action="start-review">先清错题 · ' + home.dueReviewCount + " 道到期复习</button>";
+      if (!hasResumable) {
+        var dailyFinished = sess.active && sess.finished && sess.kind === "daily";
+        if (dailyFinished) {
+          h += '<button type="button" class="btn-outline" disabled>今日闯关已完成 · 明天见</button>';
+        } else {
+          h += '<button type="button" class="btn-primary" data-action="start-daily">开始今日闯关 · ' + (g.dailyTarget > 0 ? g.dailyTarget : 30) + " 题</button>"
+            + '<p class="daily">系统组卷：简单和难的搭配着来，一道做完才能下一道，不能跳题、不能自己选题。</p>';
+        }
       }
       h += "</section>";
-      h += '<section aria-label="提分路线"><div class="section-head"><h2>提分路线</h2><p>每关 15 题 · 80 分过关</p></div><div>';
+      h += '<section aria-label="提分路线"><div class="section-head"><h2>提分路线</h2><p>每日闯关自动覆盖各章</p></div><div>';
       home.chapters.forEach(function (ch) {
-        h += '<button type="button" class="chapter-row" data-action="open-chapter" data-id="' + ch.id + '">'
+        h += '<div class="chapter-row">'
           + '<span class="chapter-no num' + (ch.passed ? " passed" : "") + '">' + ch.no + "</span>"
           + '<span class="chapter-main"><span class="t">' + esc(ch.title) + '</span><span class="s">' + esc(ch.subtitle) + "</span></span>"
           + '<span class="chapter-side">';
@@ -1645,12 +1745,9 @@
         } else {
           h += '<span style="color:var(--faint)">未开始</span>';
         }
-        h += "</span></button>";
+        h += "</span></div>";
       });
       h += "</div></section>";
-      h += '<section aria-label="自由练习"><div class="section-head"><h2>自由练习</h2><p>按章 / 知识点选题 · 一次 10 题</p></div>'
-        + '<button type="button" class="link-card" data-action="open-practice"><span class="t">挑一章或一个知识点练</span>'
-        + '<span class="d">不算过关，专挑薄弱的知识点补；答错的题一样进错题本</span></button></section>';
       if (home.wrongTotal > 0) h += '<p class="home-foot">错题本里还有 ' + home.wrongTotal + " 道题在等复习</p>";
       h += "</div>";
       return h;
@@ -1707,7 +1804,7 @@
 
       var h = '<div class="anim-page">';
       h += '<header class="quiz-head">'
-        + '<button type="button" class="exit' + (quiz.confirmAbandon ? " confirm" : "") + '" data-action="abandon">' + (quiz.confirmAbandon ? "再点一次确认放下" : "← 退出") + "</button>"
+        + '<button type="button" class="exit' + (quiz.confirmAbandon ? " confirm" : "") + '" data-action="abandon">' + (quiz.confirmAbandon ? "再点一次先休息，进度保留" : "← 先休息") + "</button>"
         + '<div class="mid"><p class="ct">' + esc(sv.chapterTitle || "") + '</p><p class="ci num">第 ' + Math.min(st.index + 1, st.items.length) + " / " + st.items.length + " 题</p></div>"
         + coinPillHTML(coinBalance(), null, quiz.coinPop)
         + "</header>";
@@ -1814,6 +1911,10 @@
           + '<p class="msg">' + (st.passed
             ? "过关了。错题已经放进错题本，会按 1 周、2 周、4 周的节奏回来找你。"
             : "还差一点到 80 分。先去错题本看看解析，再回来闯一次。") + "</p>";
+      } else if (sv.kind === "daily") {
+        h += '<p class="kicker">今日闯关完成</p>'
+          + '<p class="score"><span class="n num">' + (st.score != null ? st.score : 0) + '</span><span class="u"> 分</span></p>'
+          + '<p class="msg">这一组答对 ' + right + " / " + scored.length + " 道。错题已经放进错题本，会按 1 周、2 周、4 周的节奏回来找你。</p>";
       } else if (sv.kind === "practice") {
         h += '<p class="kicker">自由练习完成</p>'
           + '<p class="msg">这一组答对 ' + right + " / " + scored.length + " 道。<br>答错的题已经放进错题本，会按节奏回来找你复习。</p>";
@@ -2136,7 +2237,17 @@
       if (action === "dismiss-notice") { notice = null; render(); }
       else if (action === "go-home") { quiz = null; view = { name: "home" }; render(); }
       else if (action === "open-chapter") { view = { name: "intro", chapterId: t.getAttribute("data-id") }; render(); }
-      else if (action === "start-gate") {
+      else if (action === "start-daily") {
+        sfxTap();
+        var dv = startDaily(DAY);
+        if (dv && dv.active && !dv.finished) enterQuiz();
+        else if (dv && dv.finished) { notice = "今日闯关已完成，明天见。"; render(); }
+        else { notice = "没能开始今日闯关，请重试。"; render(); }
+      }
+      else if (action === "start-gate" || action === "start-practice" || action === "open-practice" || action === "open-chapter") {
+        notice = "现在是每日闯关模式：系统组卷，一道一道往下做，不能自己选题。"; view = { name: "home" }; render();
+      }
+      else if (action === "start-gate-legacy") {
         sfxTap();
         var sv = startGate(t.getAttribute("data-id"), DAY);
         if (sv && sv.active) enterQuiz();
@@ -2153,6 +2264,7 @@
         if (store.session && store.session.state) enterQuiz();
       }
       else if (action === "start-review") {
+        if (store.session && store.session.kind === "daily" && !store.session.state.finished) { enterQuiz(); return; }
         var rv = startReview(DAY);
         if (rv && rv.active) enterQuiz();
         else { notice = "今天没有到期的错题。"; render(); }
@@ -2172,7 +2284,6 @@
       else if (action === "abandon") {
         if (!quiz) return;
         if (quiz.confirmAbandon) {
-          store.session = null;
           save();
           quiz = null;
           view = { name: "home" };
