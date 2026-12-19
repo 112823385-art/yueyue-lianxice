@@ -2556,6 +2556,35 @@
       history.push({ date: d, done: r ? r.done : 0, correct: r ? r.correct : 0, wrong: r ? r.done - r.correct : 0 });
     }
 
+    // 重复率汇总（2026-12-19 新增）：只回传汇总数，不回传逐题题号
+    // 累计：总题次 / 不重复题数 / 重复题次（总-不重复）
+    // 本周：本周总题次 / 其中以前做过的题次（该题在此次之前出现过，含本周内先出现）
+    var seenQid = {}, uniqTotal = 0;
+    var wkTotal = 0, wkSeenBefore = 0, wkUniqSet = {};
+    attempts.forEach(function (a) {
+      var inWeek = a.day >= span[0] && a.day <= span[6];
+      if (inWeek) {
+        wkTotal += 1;
+        if (seenQid[a.qid]) wkSeenBefore += 1;
+        wkUniqSet[a.qid] = true;
+      }
+      if (!seenQid[a.qid]) { seenQid[a.qid] = true; uniqTotal += 1; }
+    });
+    var repTotal = attempts.length;
+    var wkUniq = Object.keys(wkUniqSet).length;
+    var repeat = {
+      total: repTotal,
+      unique: uniqTotal,
+      repeated: repTotal - uniqTotal,
+      rate: repTotal ? Math.round((repTotal - uniqTotal) / repTotal * 10000) / 10000 : null,
+      week: {
+        total: wkTotal,
+        unique: wkUniq,
+        seenBefore: wkSeenBefore,
+        rate: wkTotal ? Math.round(wkSeenBefore / wkTotal * 10000) / 10000 : null
+      }
+    };
+
     return {
       deviceId: deviceId(),
       sentAt: new Date().toISOString(),
@@ -2568,6 +2597,7 @@
       week: { done: info.weekDone, target: info.weekTarget, reachedAt: wReached },
       coins: { balance: coinBalance() },
       dueWrong: due,
+      repeat: repeat,
       history: history
     };
   }
