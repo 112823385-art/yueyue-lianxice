@@ -11,10 +11,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261221-0010-original">
-<!-- tingge-version:20261221-0010-original -->
+<meta name="app-version" content="20261221-0015-playfix">
+<!-- tingge-version:20261221-0015-playfix -->
 <script>
-(function(){var V="20261221-0010-original";
+(function(){var V="20261221-0015-playfix";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -198,7 +198,7 @@ body{
     <div class="sep"></div>
     <button id="timerBtn">定时</button>
   </div>
-  <div class="ver">v0010</div>
+  <div class="ver">v0015</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -266,7 +266,9 @@ function baseTitle(s){return normStrict(String(s||"").replace(/\s*[\(（【\[][^
 function artistList(s){return String(s||"").split(/\s*(?:\/|、|&|＆|,|，|feat\.?|ft\.?|with)\s*/i).map(normStrict).filter(Boolean)}
 function artistExact(hitArtist,wantArtist){
   const A=artistList(hitArtist),B=artistList(wantArtist);
-  return A.length>0&&B.length>0&&B.every(x=>A.indexOf(x)>=0);
+  if(!A.length||!B.length)return false;
+  // 严格优先，合唱/英文别名/繁简放宽：包含即算（如「陈奕迅 Eason Chan」含「陈奕迅」）
+  return B.every(x=>A.some(a=>a===x||a.indexOf(x)>=0||x.indexOf(a)>=0));
 }
 function isBadVersion(song){
   if(!song)return true;
@@ -283,7 +285,13 @@ function isOriginalHit(hit,want){
   return !!hit&&!!want&&!isBadVersion(hit)&&baseTitle(hit.name)===baseTitle(want.name)&&artistExact(hit.artist,want.artist);
 }
 function bestOriginal(found,want){
-  const hits=(found||[]).filter(x=>isOriginalHit(x,want));
+  let hits=(found||[]).filter(x=>isOriginalHit(x,want));
+  if(!hits.length){
+    // 放宽兜底：歌名对、非翻唱/live、歌手沾边（合唱名单/别名）也收，不能全灭没歌播
+    const wantA=artistList(want.artist);
+    hits=(found||[]).filter(x=>!isBadVersion(x)&&baseTitle(x.name)===baseTitle(want.name)&&
+      artistList(x.artist).some(a=>wantA.some(w=>a.indexOf(w)>=0||w.indexOf(a)>=0)));
+  }
   hits.sort((a,b)=>{
     const score=x=>(normStrict(x.name)===normStrict(want.name)?2:0)+(x.album?1:0);
     return score(b)-score(a);
@@ -296,12 +304,12 @@ const searchCache=new Map();
 async function searchSongs(kw){
   if(searchCache.has(kw))return searchCache.get(kw);
   const gdP=(async()=>{
-    const d=await fetchJson(gd({types:"search",source:"netease",name:kw,count:30}),1,7000);
+    const d=await fetchJson(gd({types:"search",source:"netease",name:kw,count:30}),1,5000);
     if(!Array.isArray(d)||!d.length)throw new Error("empty");
     return d.map(s=>({id:String(s.id),name:s.name,artist:(s.artist||[]).join(" / "),album:s.album||"",pic_id:s.pic_id||"",url_id:String(s.url_id||s.id),lyric_id:String(s.lyric_id||s.id),source:"netease"}));
   })();
   const oiP=(async()=>{
-    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(kw),1,9000);
+    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(kw),1,7000);
     const items=((d&&d.data&&d.data.items)||[]).filter(i=>!(i.url&&i.url.indexOf("jd-musicrep-ts")>=0));
     if(!items.length)throw new Error("empty");
     return items.map(i=>({id:String(i.id),name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / "),album:"",pic_id:"",url_id:String(i.id),lyric_id:String(i.id),source:"netease",pic:httpsPic(i.picurl||""),directUrl:i.url||""}));
@@ -309,16 +317,17 @@ async function searchSongs(kw){
   // 两源合并找正版：先到先用，另一源多等1.5秒合并去重，原唱命中率更高
   const first=await Promise.any([gdP.then(v=>({v,gd:true})),oiP.then(v=>({v,gd:false}))]).catch(()=>null);
   if(!first)return[];
-  const other=await Promise.race([(first.gd?oiP:gdP).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),1500))]);
-  const seen=new Set(),out=[];
+  const other=await Promise.race([(first.gd?oiP:gdP).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),500))]);
+  const seen=new Map(),out=[];
   (first.gd?first.v.concat(other||[]):(other||[]).concat(first.v)).forEach(x=>{
     const k=String(x.id)+"|"+normStrict(x.name)+"|"+normStrict(x.artist);
-    if(!seen.has(k)){seen.add(k);out.push(x)}
+    if(!seen.has(k)){seen.set(k,x);out.push(x)}
+    else{const keep=seen.get(k);if(!keep.directUrl&&x.directUrl)keep.directUrl=x.directUrl;if(!keep.pic&&x.pic)keep.pic=x.pic;if(!keep.pic_id&&x.pic_id)keep.pic_id=x.pic_id;if(!keep.album&&x.album)keep.album=x.album}
   });
   searchCache.set(kw,out);return out;
 }
 async function gdUrl(song,br){
-  const d=await fetchJson(gd({types:"url",source:song.source||"netease",id:song.url_id||song.id,br:br}),1,4000);
+  const d=await fetchJson(gd({types:"url",source:song.source||"netease",id:song.url_id||song.id,br:br}),1,3000);
   if(d&&d.url)return httpsPic(d.url);
   throw new Error("gd empty");
 }
@@ -338,6 +347,7 @@ async function refreshSongIds(song){
 function urlCandidates(song){
   const list=[];
   const push=(label,fn)=>list.push({label:label,fn:fn});
+  if(song.directUrl)push("direct",async()=>httpsPic(song.directUrl));
   if(song.url_id||song.id)push("gd320",()=>gdUrl(song,320));
   push("injahow",async()=>{
     try{await refreshSongIds(song)}catch(e){}
@@ -353,27 +363,26 @@ function urlCandidates(song){
     if(hit&&hit.url)return httpsPic(hit.url);
     throw new Error("oiapi empty");
   });
-  if(song.directUrl)push("direct",async()=>httpsPic(song.directUrl));
   return list;
 }
 async function songLyric(song){
   const tries=[];
-  const gdTry=(async()=>{
+  const gdTry=async()=>{
     const d=await fetchJson(gd({types:"lyric",source:song.source||"netease",id:song.lyric_id||song.id}),1,8000);
     const l=d&&d.lyric?parseLrc(d.lyric):[];
     if(!l.length)throw new Error("gd lyric empty");
     return l;
-  })();
-  const injTry=(async()=>{
+  };
+  const injTry=async()=>{
     if(!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
     const r=await fetch("https://api.injahow.cn/meting/?server=netease&type=lrc&id="+song.id);
     if(!r.ok)throw new Error(r.status);
     const l=parseLrc(await r.text());
     if(!l.length)throw new Error("injahow lyric empty");
     return l;
-  })();
-  tries.push(gdTry,injTry);
-  try{return await Promise.any(tries)}catch(e){}
+  };
+  try{return await injTry()}catch(e){}
+  try{return await gdTry()}catch(e){}
   // 两源都空：刷新id再试 injahow/GD
   try{
     await refreshSongIds(song);
@@ -390,6 +399,7 @@ function isBrokenPic(u){return /api\.injahow\.cn\/meting\/.*type=pic/.test(Strin
 async function picCandidates(song){
   const out=[];const add=u=>{u=httpsPic(u||"");if(u&&!isBrokenPic(u)&&!out.includes(u))out.push(u)};
   add(song.pic);
+  if(out.length)return out;
   // oiapi 封面最可靠（按 id 精确匹配优先），与 GD 并行取
   const oiP=(async()=>{
     const clean=song.name.replace(/\s*[\(（][^)）]*[\)）]\s*/g," ").trim();
@@ -408,8 +418,8 @@ async function picCandidates(song){
     const d=await fetchJson(gd({types:"pic",source:song.source,id:song.pic_id,size:500}),1,6000);
     return (d&&d.url)||"";
   })().catch(()=>"");
-  const [oi,gdv]=await Promise.all([oiP,gdP]);
-  add(oi);add(gdv);
+  add(await oiP);
+  if(!out.length)add(await gdP);
   return out;
 }
 function tryLoadImage(url){
@@ -477,7 +487,7 @@ function attemptUrl(url,autoplay){
     const onErr=()=>fin("error");
     const onPlaying=()=>fin("ok");
     const onCan=()=>{if(!autoplay)fin("ok")};
-    const to=setTimeout(()=>fin(autoplay?"timeout":"ok"),autoplay?10000:6000);
+    const to=setTimeout(()=>fin(autoplay?"timeout":"ok"),autoplay?8000:6000);
     function cleanup(){
       clearTimeout(to);
       audio.removeEventListener("error",onErr);
@@ -618,16 +628,29 @@ setInterval(()=>{
     });
   }
 },3000);
-$("playBtn").onclick=async()=>{
-  if(!queue.length){toast("还在选歌，稍等");return}
+let audioUnlocked=false;
+function primeAudio(){
+  // iOS：必须在点击手势里先播一下解锁音频元素，否则异步取到地址后 play() 被拦、永远播不了
+  if(audioUnlocked)return;audioUnlocked=true;
+  try{
+    if(!audio.src||srcBad||audio.error){
+      audio.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+      const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{});
+    }
+  }catch(e){}
+}
+audio.addEventListener("playing",()=>{audioUnlocked=true});
+$("playBtn").onclick=()=>{
+  if(!queue.length){wantPlay=true;primeAudio();toast("选好歌自动播");return}
   if(audio.paused){
-    wantPlay=true;
-    if(!audio.src||srcBad||audio.error){loadSong(idx<0?0:idx,true);return}
-    try{await audio.play()}
-    catch(e){
+    wantPlay=true;primeAudio();
+    if(!audio.src||srcBad||audio.error||audio.src.indexOf("data:")===0){loadSong(idx<0?0:idx,true);return}
+    // 同步在手势里 play，不 await 后再播
+    const pr=audio.play();
+    if(pr&&pr.catch)pr.catch(e=>{
       if(e&&e.name==="NotAllowedError")toast("再点一下播放");
       else loadSong(idx<0?0:idx,true);
-    }
+    });
   }else{wantPlay=false;audio.pause()}
 };
 function noteSkip(){
@@ -732,7 +755,7 @@ async function resolvePicks(picks,onSong){
       }catch(e){}
     }
   }
-  await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
+  await Promise.all([worker(),worker(),worker()]);
   return out;
 }
 async function zhipuPicks(part,taste){
@@ -775,7 +798,7 @@ async function rulePicks(part,taste,onSong){
       }catch(e){}
     }
   }
-  await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
+  await Promise.all([worker(),worker(),worker()]);
   return out;
 }
 let aiBusy=false,aiGen=0;
@@ -790,7 +813,7 @@ async function aiRecommend(){
   const taste=tasteProfile();
   let shown=false,zhipuApplied=false,settled=0;
   const cached=loadQueueCache();
-  if(cached.length){shown=true;queue=cached;loadSong(0,false);toast("智谱刷新中…")}
+  if(cached.length){shown=true;queue=cached;loadSong(0,wantPlay);toast("智谱刷新中…")}
   const ruleSongs=[];
   const watchdog=setTimeout(()=>{
     if(gen===aiGen&&!shown&&!queue.length){
@@ -813,7 +836,7 @@ async function aiRecommend(){
     ruleSongs.push(song);
     if(!shown){
       shown=true;queue=ruleSongs;saveQueueCache();
-      loadSong(0,false);
+      loadSong(0,wantPlay);
       toast("先给你一首，智谱还在挑…");
     }else if(queue===ruleSongs)renderList();
   })).then(()=>{if(gen===aiGen&&shown&&!zhipuApplied&&queue===ruleSongs)renderList()})
@@ -832,7 +855,7 @@ async function aiRecommend(){
       toast("智谱选好了，排在后面");
     }else{
       queue=songs;shown=true;saveQueueCache();
-      await loadSong(0,false);
+      await loadSong(0,wantPlay);
       toast("智谱选好了，点播放");
     }
   })().catch(()=>{if(gen===aiGen&&shown&&!zhipuApplied)toast("选好了，点播放")}).finally(done);
@@ -890,12 +913,12 @@ async function advanceQueue(autoplay){
   if(idx+1<queue.length){loadSong(idx+1,autoplay);return}
   loadSong(0,autoplay);
 }
-$("aiPill").onclick=()=>{renderSearch();openSheet("searchSheet");setTimeout(()=>$("searchInput").focus(),350)};
+$("aiPill").onclick=()=>{openSheet("searchSheet");try{renderSearch()}catch(e){}setTimeout(()=>$("searchInput").focus(),350)};
 // Sheets
 function openSheet(id){$("mask").classList.add("show");$(id).classList.add("show")}
 function closeSheets(){$("mask").classList.remove("show");document.querySelectorAll(".sheet").forEach(s=>s.classList.remove("show"))}
 $("mask").onclick=closeSheets;
-$("listBtn").onclick=()=>{renderList();openSheet("listSheet")};
+$("listBtn").onclick=()=>{openSheet("listSheet");try{renderList()}catch(e){$("listBody").innerHTML='<div class="empty">还没有喜欢的歌，点播放页的 ❤️ 加入</div>'}};
 $("timerBtn").onclick=()=>openSheet("timerSheet");
 // 歌单
 let searchResults=null;
@@ -909,7 +932,7 @@ function songRow(song,opts){
     if(!pic)return;
     img.onerror=()=>{img.onerror=null;thumb.classList.remove("has-pic");img.removeAttribute("src")};
     img.src=pic;thumb.classList.add("has-pic");
-  });
+  }).catch(()=>{});
   const meta=document.createElement("div");meta.className="meta";
   const n=document.createElement("div");n.className="name";n.textContent=song.name;
   const s=document.createElement("div");s.className="sub";s.textContent=song.artist||"";
@@ -926,7 +949,7 @@ function renderList(){
   updateHeart();
   const body=$("listBody");body.innerHTML="";
   const pl=likedPlaylist(false);
-  const songs=pl?pl.songs:[];
+  const songs=(pl&&Array.isArray(pl.songs))?pl.songs.filter(x=>x&&x.name):[];
   if(!songs.length){
     body.insertAdjacentHTML("beforeend",'<div class="empty">还没有喜欢的歌，点播放页的 ❤️ 加入</div>');
     return;
@@ -945,7 +968,9 @@ function renderList(){
 }
 // ❤️ 我喜欢：点一下加入，再点取消
 function likedPlaylist(create){
-  let pl=playlists.find(p=>p.name==="我喜欢");
+  if(!Array.isArray(playlists))playlists=[];
+  let pl=playlists.find(p=>p&&p.name==="我喜欢");
+  if(pl&&!Array.isArray(pl.songs))pl.songs=[];
   if(!pl&&create){pl={name:"我喜欢",songs:[]};playlists.unshift(pl)}
   return pl;
 }
