@@ -11,10 +11,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261220-2305-textfix-vinylspin">
-<!-- tingge-version:20261220-2305-textfix-vinylspin -->
+<meta name="app-version" content="20261220-2308-era9000">
+<!-- tingge-version:20261220-2308-era9000 -->
 <script>
-(function(){var V="20261220-2305-textfix-vinylspin";
+(function(){var V="20261220-2308-era9000";
 try{if(sessionStorage.getItem("tingge-ver-check")==V)return;sessionStorage.setItem("tingge-ver-check",V);}catch(e){}
 fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);if(m&&m[1]!==V){location.replace(location.pathname+"?v="+m[1]);}
@@ -527,10 +527,10 @@ function tasteProfile(){
 }
 function dayPart(){
   const h=new Date().getHours();
-  if(h>=5&&h<11)return{label:"清晨慢歌",mood:"清晨，舒缓提神，老歌和慢歌",seeds:["邓丽君","蔡琴","李宗盛","周华健","费玉清","罗大佑","齐豫","潘越云"]};
+  if(h>=5&&h<11)return{label:"清晨慢歌",mood:"清晨，舒缓提神，老歌和慢歌",seeds:["孙燕姿","梁静茹","五月天","林俊杰","王菲","周华健","李宗盛","蔡琴"]};
   if(h>=11&&h<17)return{label:"午后精选",mood:"午后，轻松好听的华语流行",seeds:["林俊杰","陈奕迅","孙燕姿","梁静茹","五月天","蔡依林","王力宏","陶喆"]};
-  if(h>=17&&h<22)return{label:"夜晚金曲",mood:"夜晚，经典金曲，耐听",seeds:["周杰伦","王菲","张学友","刘德华","Beyond","张国荣","梅艳芳","谭咏麟"]};
-  return{label:"睡前慢歌",mood:"睡前，安静舒缓，助眠慢歌",seeds:["邓丽君","蔡琴","林忆莲","王菲","齐豫","童丽","姚贝娜","周深"]};
+  if(h>=17&&h<22)return{label:"夜晚金曲",mood:"夜晚，经典金曲，耐听",seeds:["周杰伦","陈奕迅","林俊杰","王菲","张学友","刘德华","Beyond","孙燕姿"]};
+  return{label:"睡前慢歌",mood:"睡前，安静舒缓，助眠慢歌",seeds:["周深","林忆莲","王菲","梁静茹","孙燕姿","姚贝娜","童丽","蔡琴"]};
 }
 function normName(s){return String(s||"").replace(/[\s《》〈〉()（）\-_·.。!！?？'"]/g,"").toLowerCase()}
 async function resolvePicks(picks,onSong){
@@ -563,7 +563,7 @@ async function zhipuPicks(part,taste){
       method:"POST",signal:c.signal,
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({
-        hour:new Date().getHours(),mood:part.mood+"；80年代、90年代、00年代(2000-2009)每年代至少3首、混合挑",
+        hour:new Date().getHours(),mood:"年代定版覆盖旧规则：2000年后约6首、90年代约4首、80年代最多1首、不要更老；"+part.mood,
         tasteArtists:taste.artists,tasteSongs:taste.songs,tasteSearches:taste.searches||[],
         avoid:(taste.avoid||[]).concat(queue.map(s=>s.name+" - "+s.artist)).slice(0,15)
       })
@@ -576,7 +576,7 @@ async function zhipuPicks(part,taste){
 }
 async function rulePicks(part,taste,onSong){
   const seeds=[],seen=new Set();
-  const eraSeeds=["邓丽君","罗大佑","蔡琴","王菲","张学友","刘德华","周杰伦","林俊杰","孙燕姿"];
+  const eraSeeds=["周杰伦","林俊杰","孙燕姿","陈奕迅","五月天","王菲","张学友","刘德华","蔡琴"];
   taste.artists.concat(part.seeds,eraSeeds).forEach(a=>{if(a&&!seen.has(a)){seen.add(a);seeds.push(a)}});
   const head=seeds.slice(0,2),rest=seeds.slice(2).sort(()=>Math.random()-.5);
   const list=head.concat(rest).slice(0,8);
