@@ -246,6 +246,8 @@ async function songUrl(song){
     const d=await fetchJson(gd({types:"url",source:song.source,id:song.url_id,br:320}),2,9000);
     if(d&&d.url)return httpsPic(d.url);
   }catch(e){}
+  if(song.source==="netease"&&/^\d+$/.test(song.id))
+    return "https://api.injahow.cn/meting/?server=netease&type=url&id="+song.id;
   // 兜底 128K
   const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+song.artist),2);
   const items=(d&&d.data&&d.data.items)||[];
