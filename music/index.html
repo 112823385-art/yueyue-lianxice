@@ -12,10 +12,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261221-0025-iosproxy">
-<!-- tingge-version:20261221-0025-iosproxy -->
+<meta name="app-version" content="20261221-0035-music2">
+<!-- tingge-version:20261221-0035-music2 -->
 <script>
-(function(){var V="20261221-0025-iosproxy";
+(function(){var V="20261221-0035-music2";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -162,6 +162,8 @@ body{
   font-size:17px;cursor:pointer;font-family:inherit;color:#1c1c1e;
 }
 .timer-grid button.on{background:#fa2d48;color:#fff;font-weight:600}
+.diag{display:none;width:100%;margin-top:6px;font-size:11px;line-height:1.45;color:#b03a48;text-align:center;word-break:break-all}
+.diag.show{display:block}
 .ver{position:absolute;right:16px;bottom:8px;font-size:10px;color:#c2c2ca;letter-spacing:.3px}
 </style>
 </head>
@@ -193,13 +195,14 @@ body{
     <button class="btn play" id="playBtn" aria-label="播放"><svg viewBox="0 0 24 24" id="playIcon"><path d="M8 5v14l11-7z"/></svg></button>
     <button class="btn" id="nextBtn" aria-label="下一首"><svg viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM4 5v14l10.5-7z"/></svg></button>
   </div>
+  <div class="diag" id="diag"></div>
   <div class="spacer"></div>
   <div class="bottom">
     <button id="listBtn">我喜欢</button>
     <div class="sep"></div>
     <button id="timerBtn">定时</button>
   </div>
-  <div class="ver">v0025</div>
+  <div class="ver">v0035</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -490,14 +493,18 @@ function showLyrics(i){
   $("lNext").textContent=lyrics[i+1]?lyrics[i+1].txt:"";
 }
 window.__playlog=[];let loadGen=0,wantPlay=false,srcBad=false,pendingCands=null,curSongRef=null;
+let diagLog=[],lastAttemptDetail="";
+function diagShow(){const d=$("diag");if(!d)return;d.textContent=diagLog.length?("自检："+diagLog.join("；")):"";d.classList.toggle("show",!!diagLog.length)}
+function diagAdd(m){diagLog.push(m);if(diagLog.length>6)diagLog=diagLog.slice(-6);diagShow()}
+function diagClear(){diagLog=[];diagShow()}
 function attemptUrl(url,autoplay){
   return new Promise(resolve=>{
     let done=false;
     const fin=v=>{if(!done){done=true;cleanup();resolve(v)}};
-    const onErr=()=>fin("error");
+    const onErr=()=>{lastAttemptDetail="err="+(audio.error?audio.error.code:"?")+" ready="+audio.readyState+" net="+audio.networkState;fin("error")};
     const onPlaying=()=>fin("ok");
     const onCan=()=>{if(!autoplay)fin("ok")};
-    const to=setTimeout(()=>fin(autoplay?"timeout":"ok"),autoplay?8000:6000);
+    const to=setTimeout(()=>{lastAttemptDetail="超时"+(autoplay?8:6)+"s ready="+audio.readyState+" net="+audio.networkState+" paused="+audio.paused;fin(autoplay?"timeout":"ok")},autoplay?8000:6000);
     function cleanup(){
       clearTimeout(to);
       audio.removeEventListener("error",onErr);
@@ -513,7 +520,7 @@ function attemptUrl(url,autoplay){
     if(autoplay){
       const pr=audio.play();
       if(pr&&pr.catch)pr.catch(e=>{
-        if(e&&e.name==="NotAllowedError")fin("notallowed");
+        lastAttemptDetail="play拒绝 "+(e&&e.name||e);if(e&&e.name==="NotAllowedError")fin("notallowed");
         // 其他拒绝（AbortError等）等 error/playing 事件或超时判定
       });
     }
@@ -523,14 +530,15 @@ async function tryCandidates(song,cands,autoplay,gen){
   for(let k=0;k<cands.length;k++){
     if(gen!==loadGen)return "stale";
     let url="";
-    try{url=await cands[k].fn();window.__playlog.push(cands[k].label+" url "+String(url).slice(0,70))}catch(e){window.__playlog.push(cands[k].label+" fetchfail "+e.message);continue}
+    try{url=await cands[k].fn();window.__playlog.push(cands[k].label+" url "+String(url).slice(0,70))}catch(e){window.__playlog.push(cands[k].label+" fetchfail "+e.message);diagAdd(cands[k].label+" 取链失败 "+e.message);continue}
     if(gen!==loadGen)return "stale";
     if(!url)continue;
     pendingCands=cands.slice(k+1);
     const r=await attemptUrl(url,autoplay);window.__playlog.push(cands[k].label+" attempt="+r+" ready="+audio.readyState+" err="+(audio.error&&audio.error.code));
     if(gen!==loadGen)return "stale";
-    if(r==="ok"){pendingCands=cands.slice(k+1);return "ok"}
-    if(r==="notallowed"){toast("点播放");return "notallowed"}
+    if(r==="ok"){diagClear();pendingCands=cands.slice(k+1);return "ok"}
+    if(r==="notallowed"){diagAdd(cands[k].label+" "+lastAttemptDetail);toast("点播放");return "notallowed"}
+    diagAdd(cands[k].label+" "+r+" "+lastAttemptDetail);
     srcBad=true;
     // error/timeout：换下一个源
   }
@@ -541,7 +549,7 @@ async function loadSong(i,autoplay,skip){
   if(i<0||i>=queue.length)return;
   skip=skip||0;
   const gen=++loadGen;
-  idx=i;const song=queue[i];curSongRef=song;loading=true;
+  idx=i;const song=queue[i];curSongRef=song;loading=true;if(!skip)diagClear();
   wantPlay=!!autoplay;
   updateHeart();
   $("title").textContent=simp(song.name);
@@ -586,7 +594,7 @@ async function loadSong(i,autoplay,skip){
     loadSong((idx+1)%queue.length,autoplay,skip+1);
   }else{
     wantPlay=false;playing=false;setPlayIcon();
-    toast("播放失败，点下一首试试");
+    diagAdd("全源失败 err="+(audio.error?audio.error.code:"-")+" ready="+audio.readyState+" net="+audio.networkState);toast("播放失败，看自检小字");
   }
 }
 audio.addEventListener("play",()=>{playing=true;wantPlay=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx])});
@@ -661,7 +669,7 @@ $("playBtn").onclick=()=>{
     // 同步在手势里 play，不 await 后再播
     const pr=audio.play();
     if(pr&&pr.catch)pr.catch(e=>{
-      if(e&&e.name==="NotAllowedError")toast("再点一下播放");
+      diagAdd("点播放被拒 "+(e&&e.name||e)+" ready="+audio.readyState+" net="+audio.networkState);if(e&&e.name==="NotAllowedError")toast("再点一下播放");
       else loadSong(idx<0?0:idx,true);
     });
   }else{wantPlay=false;audio.pause()}
