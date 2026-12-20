@@ -125,7 +125,7 @@ body{
 </head>
 <body>
 <div class="card">
-  <div class="pill" id="aiPill"><span class="dot"></span><span id="aiText">AI 推荐</span></div>
+  <div class="pill" id="aiPill" role="button" aria-label="搜歌"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fa2d48" stroke-width="2.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg><span id="aiText">AI 推荐 · 搜歌</span></div>
   <div class="stage">
     <div class="vinyl" id="vinyl"><div class="label"><span id="labelText">听歌</span></div></div>
     <div class="arm" id="arm"><div class="rod"></div><div class="base"></div><div class="head"></div></div>
@@ -328,7 +328,7 @@ async function loadSong(i,autoplay){
   }
   renderList();
 }
-audio.addEventListener("play",()=>{playing=true;setPlayIcon()});
+audio.addEventListener("play",()=>{playing=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx])});
 audio.addEventListener("pause",()=>{playing=false;setPlayIcon()});
 audio.addEventListener("timeupdate",()=>{
   const d=audio.duration||0,c=audio.currentTime||0;
@@ -375,34 +375,145 @@ if("mediaSession"in navigator){
   bar.addEventListener("pointermove",e=>{if(drag)seek(e)});
   bar.addEventListener("pointerup",()=>drag=false);
 })();
-// AI 推荐
+// AI 推荐：智谱 GLM 选歌（经自家服务器中转，Key 不进网页），失败回退规则选歌
+// 口径：一人一首单曲，不推整张专辑；按听过/收藏歌单的爱好挑
+const AI_PROXY="https://8-229-105-110.sslip.io/music-ai-76e6c6/pick";
+let history=[];
+try{history=JSON.parse(localStorage.getItem("tingge.history.v1")||"[]")}catch(e){history=[]}
+function recordHistory(song){
+  if(!song||!song.name)return;
+  const hit=history.find(h=>h.name===song.name&&h.artist===song.artist);
+  if(hit){hit.plays=(hit.plays||1)+1;hit.ts=Date.now()}
+  else history.unshift({name:song.name,artist:song.artist||"",plays:1,ts:Date.now()});
+  history=history.slice(0,100);
+  try{localStorage.setItem("tingge.history.v1",JSON.stringify(history))}catch(e){}
+}
+let searches=[];
+try{searches=JSON.parse(localStorage.getItem("tingge.searches.v1")||"[]")}catch(e){searches=[]}
+function recordSearch(kw){
+  kw=String(kw||"").trim();if(!kw)return;
+  const hit=searches.find(x=>x.kw===kw);
+  if(hit){hit.count=(hit.count||1)+1;hit.ts=Date.now()}
+  else searches.unshift({kw:kw,count:1,ts:Date.now()});
+  searches=searches.slice(0,60);
+  try{localStorage.setItem("tingge.searches.v1",JSON.stringify(searches))}catch(e){}
+}
+function tasteProfile(){
+  const artistCount={},songs=[];
+  const add=(name,artist,w)=>{
+    if(!name)return;
+    songs.push(name+(artist?" - "+artist:""));
+    String(artist||"").split("/").forEach(a=>{a=a.trim();if(a)artistCount[a]=(artistCount[a]||0)+w});
+  };
+  playlists.forEach(pl=>pl.songs.forEach(s=>add(s.name,s.artist,3)));
+  history.slice(0,40).forEach(h=>add(h.name,h.artist,Math.min(h.plays||1,5)));
+  const artists=Object.keys(artistCount).sort((a,b)=>artistCount[b]-artistCount[a]).slice(0,12);
+  return{artists:artists,songs:songs.slice(0,30),searches:searches.slice().sort((a,b)=>(b.count-a.count)||(b.ts-a.ts)).slice(0,15).map(x=>x.kw)};
+}
 function dayPart(){
   const h=new Date().getHours();
-  if(h>=5&&h<11)return{label:"清晨慢歌",seeds:["邓丽君","蔡琴","钢琴曲","李宗盛","周华健"]};
-  if(h>=11&&h<17)return{label:"午后精选",seeds:["林俊杰","陈奕迅","孙燕姿","梁静茹","五月天"]};
-  if(h>=17&&h<22)return{label:"夜晚金曲",seeds:["周杰伦","王菲","张学友","刘德华","Beyond"]};
-  return{label:"睡前慢歌",seeds:["夜曲 周杰伦","钢琴曲","邓丽君","蔡琴","林忆莲"]};
+  if(h>=5&&h<11)return{label:"清晨慢歌",mood:"清晨，舒缓提神，老歌和慢歌",seeds:["邓丽君","蔡琴","李宗盛","周华健","费玉清","罗大佑","齐豫","潘越云"]};
+  if(h>=11&&h<17)return{label:"午后精选",mood:"午后，轻松好听的华语流行",seeds:["林俊杰","陈奕迅","孙燕姿","梁静茹","五月天","蔡依林","王力宏","陶喆"]};
+  if(h>=17&&h<22)return{label:"夜晚金曲",mood:"夜晚，经典金曲，耐听",seeds:["周杰伦","王菲","张学友","刘德华","Beyond","张国荣","梅艳芳","谭咏麟"]};
+  return{label:"睡前慢歌",mood:"睡前，安静舒缓，助眠慢歌",seeds:["邓丽君","蔡琴","林忆莲","王菲","齐豫","童丽","姚贝娜","周深"]};
 }
-let seedPool=[];
-async function aiRecommend(){
-  const part=dayPart();
-  $("aiText").textContent="AI 推荐 · "+part.label;
-  if(!seedPool.length)seedPool=part.seeds.slice().sort(()=>Math.random()-.5);
-  const seed=seedPool.pop();
-  toast("AI 正在选歌…");
+function normName(s){return String(s||"").replace(/[\s《》〈〉()（）\-_·.。!！?？'"]/g,"").toLowerCase()}
+async function resolvePicks(picks){
+  const out=[],usedArtist=new Set(),usedSong=new Set();
+  for(const p of picks){
+    if(out.length>=12)break;
+    const aKey=normName(p.artist);
+    if(!p.name||usedArtist.has(aKey))continue;
+    try{
+      const found=await searchSongs(p.name+" "+(p.artist||""));
+      const hit=found.find(s=>normName(s.name)===normName(p.name))||
+                found.find(s=>normName(s.name).indexOf(normName(p.name))>=0)||found[0];
+      if(!hit)continue;
+      const sKey=normName(hit.name)+"|"+normName(hit.artist);
+      const hArtist=normName(String(hit.artist).split("/")[0]);
+      if(usedSong.has(sKey)||usedArtist.has(hArtist))continue;
+      usedSong.add(sKey);usedArtist.add(aKey);usedArtist.add(hArtist);
+      out.push(hit);
+    }catch(e){}
+  }
+  return out;
+}
+async function zhipuPicks(part,taste){
+  const c=new AbortController();const to=setTimeout(()=>c.abort(),20000);
   try{
-    const songs=await searchSongs(seed);
+    const r=await fetch(AI_PROXY,{
+      method:"POST",signal:c.signal,
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({
+        hour:new Date().getHours(),mood:part.mood,
+        tasteArtists:taste.artists,tasteSongs:taste.songs,tasteSearches:taste.searches||[],
+        avoid:queue.map(s=>s.name+" - "+s.artist).slice(0,15)
+      })
+    });
+    if(!r.ok)throw new Error(r.status);
+    const d=await r.json();
+    if(!d||!Array.isArray(d.songs)||!d.songs.length)throw new Error("empty");
+    return d.songs;
+  }finally{clearTimeout(to)}
+}
+async function rulePicks(part,taste){
+  // 规则兜底：爱好歌手 + 时段歌手，一人搜一首
+  const seeds=[];
+  const seen=new Set();
+  taste.artists.concat(part.seeds).forEach(a=>{if(a&&!seen.has(a)){seen.add(a);seeds.push(a)}});
+  const shuffled=seeds.slice(0,6).concat(seeds.slice(6).sort(()=>Math.random()-.5));
+  const picks=shuffled.slice(0,14).map(a=>({name:"",artist:a,seedOnly:true}));
+  const out=[],usedArtist=new Set(),usedSong=new Set();
+  for(const p of picks){
+    if(out.length>=12)break;
+    try{
+      const found=await searchSongs(p.artist);
+      const hit=found.find(s=>{
+        const sKey=normName(s.name)+"|"+normName(s.artist);
+        return !usedSong.has(sKey)&&!usedArtist.has(normName(String(s.artist).split("/")[0]));
+      });
+      if(!hit)continue;
+      usedSong.add(normName(hit.name)+"|"+normName(hit.artist));
+      usedArtist.add(normName(String(hit.artist).split("/")[0]));
+      out.push(hit);
+    }catch(e){}
+  }
+  return out;
+}
+let aiBusy=false;
+async function aiRecommend(){
+  if(aiBusy)return;aiBusy=true;
+  const part=dayPart();
+  $("aiText").textContent="AI 推荐 · "+part.label+" · 搜歌";
+  toast("智谱正在选歌…");
+  const taste=tasteProfile();
+  try{
+    let songs=[],viaZhipu=false;
+    try{
+      const picks=await zhipuPicks(part,taste);
+      songs=await resolvePicks(picks);
+      viaZhipu=songs.length>=5;
+    }catch(e){songs=[]}
+    if(songs.length<5){
+      const extra=await rulePicks(part,taste);
+      const have=new Set(songs.map(s=>normName(s.name)+"|"+normName(s.artist)));
+      const haveArtist=new Set(songs.map(s=>normName(String(s.artist).split("/")[0])));
+      extra.forEach(s=>{
+        if(!have.has(normName(s.name)+"|"+normName(s.artist))&&
+           !haveArtist.has(normName(String(s.artist).split("/")[0])))songs.push(s);
+      });
+    }
     if(!songs.length)throw new Error("empty");
-    queue=songs.slice(0,15);
+    queue=songs.slice(0,12);
     await loadSong(0,false);
-    toast("选好了，点播放");
+    toast(viaZhipu?"智谱选好了，点播放":"选好了，点播放");
   }catch(e){
     toast("选歌失败，点上面再试");
     $("title").textContent="没选到歌";
     $("artist").textContent="点 AI 推荐再试一次";
-  }
+  }finally{aiBusy=false}
 }
-$("aiPill").onclick=aiRecommend;
+$("aiPill").onclick=()=>{renderList();openSheet("listSheet");setTimeout(()=>$("searchInput").focus(),350)};
 // Sheets
 function openSheet(id){$("mask").classList.add("show");$(id).classList.add("show")}
 function closeSheets(){$("mask").classList.remove("show");document.querySelectorAll(".sheet").forEach(s=>s.classList.remove("show"))}
@@ -501,6 +612,7 @@ function addToPlaylist(song){
 async function doSearch(){
   const kw=$("searchInput").value.trim();
   if(!kw)return;
+  recordSearch(kw);
   toast("搜索中…");
   try{searchResults=await searchSongs(kw)}catch(e){searchResults=[]}
   renderList();
