@@ -69,9 +69,15 @@ body{
 .arm .head{position:absolute;left:6%;bottom:2%;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 3px 8px rgba(0,0,0,.25)}
 .title{margin-top:3.6dvh;font-size:clamp(26px,7.4vw,34px);font-weight:700;letter-spacing:.5px;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .artist{margin-top:5px;font-size:17px;color:#8a8a8e;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.lyrics{margin-top:3dvh;height:104px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center;width:100%}
+.lyrics-wrap{position:relative;width:100%;margin-top:3dvh}
+.lyrics{height:104px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center;width:100%;padding:0 46px}
 .lyrics .l{font-size:16px;color:#a7a7ad;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:all .35s}
 .lyrics .cur{font-size:clamp(20px,5.8vw,25px);font-weight:700;color:#1c1c1e}
+.heart{position:absolute;right:-4px;top:50%;transform:translateY(-50%);width:46px;height:46px;border:none;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.heart svg{width:30px;height:30px;fill:none;stroke:#c7c7cc;stroke-width:1.8;transition:all .2s}
+.heart.on svg{fill:#fa2d48;stroke:#fa2d48}
+.heart.pop svg{animation:heartPop .35s ease}
+@keyframes heartPop{40%{transform:scale(1.35)}}
 .progress{width:100%;margin-top:2.2dvh}
 .bar{position:relative;height:22px;display:flex;align-items:center;cursor:pointer;touch-action:none}
 .bar .track{position:relative;width:100%;height:4px;border-radius:2px;background:rgba(60,60,67,.18)}
@@ -145,10 +151,13 @@ body{
   </div>
   <div class="title" id="title">正在为你选歌…</div>
   <div class="artist" id="artist">稍等一下</div>
-  <div class="lyrics">
-    <div class="l" id="lPrev"></div>
-    <div class="l cur" id="lCur">♪</div>
-    <div class="l" id="lNext"></div>
+  <div class="lyrics-wrap">
+    <div class="lyrics">
+      <div class="l" id="lPrev"></div>
+      <div class="l cur" id="lCur">♪</div>
+      <div class="l" id="lNext"></div>
+    </div>
+    <button class="heart" id="heartBtn" aria-label="加入我喜欢"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
   </div>
   <div class="progress">
     <div class="bar" id="bar"><div class="track"><div class="fill" id="fill"></div><div class="knob" id="knob"></div></div></div>
@@ -364,6 +373,7 @@ function showLyrics(i){
 async function loadSong(i,autoplay){
   if(i<0||i>=queue.length)return;
   idx=i;const song=queue[i];loading=true;
+  updateHeart();
   $("title").textContent=song.name;
   $("artist").textContent=song.artist||"";
   $("labelText").textContent=song.name.slice(0,6);
@@ -665,6 +675,7 @@ function songRow(song,opts){
   return row;
 }
 function renderList(){
+  updateHeart();
   const body=$("listBody");body.innerHTML="";
   const sec1=document.createElement("div");sec1.className="sec";sec1.textContent="正在播的队列";
   body.append(sec1);
@@ -718,6 +729,36 @@ function addToPlaylist(song){
   pl.songs.push({id:song.id,name:song.name,artist:song.artist,album:song.album||"",pic_id:song.pic_id||"",url_id:song.url_id,lyric_id:song.lyric_id,source:song.source,pic:song.pic||""});
   fmBump(song,5);savePlaylists();toast("已加入「"+pl.name+"」");renderList();
 }
+// ❤️ 我喜欢：点一下加入，再点取消
+function likedPlaylist(create){
+  let pl=playlists.find(p=>p.name==="我喜欢");
+  if(!pl&&create){pl={name:"我喜欢",songs:[]};playlists.unshift(pl)}
+  return pl;
+}
+function isLiked(song){
+  const pl=likedPlaylist(false);
+  return !!(pl&&song&&pl.songs.some(s=>s.id===song.id&&s.source===song.source));
+}
+function updateHeart(){
+  const b=$("heartBtn");if(!b)return;
+  b.classList.toggle("on",isLiked(queue[idx]));
+}
+$("heartBtn").onclick=()=>{
+  const song=queue[idx];
+  if(!song){toast("还在选歌，稍等");return}
+  const pl=likedPlaylist(true);
+  const i=pl.songs.findIndex(s=>s.id===song.id&&s.source===song.source);
+  if(i>=0){
+    pl.songs.splice(i,1);fmBump(song,-5);savePlaylists();
+    toast("已取消喜欢");
+  }else{
+    pl.songs.push({id:song.id,name:song.name,artist:song.artist,album:song.album||"",pic_id:song.pic_id||"",url_id:song.url_id,lyric_id:song.lyric_id,source:song.source,pic:song.pic||""});
+    fmBump(song,5);savePlaylists();
+    toast("已加入「我喜欢」");
+  }
+  const b=$("heartBtn");b.classList.remove("pop");void b.offsetWidth;b.classList.add("pop");
+  updateHeart();renderList();
+};
 function renderSearch(){
   const body=$("searchBody");body.innerHTML="";
   if(!searchResults){body.insertAdjacentHTML("beforeend",'<div class="empty">搜歌名或歌手，点一首就播</div>');return}
