@@ -412,6 +412,7 @@ audio.addEventListener("timeupdate",()=>{
   }
 });
 audio.addEventListener("ended",()=>{
+  if(queue[idx])fmBump(queue[idx],3);
   if(timerMode==="song"){clearTimer();toast("定时到，已停");return}
   if(queue.length)loadSong((idx+1)%queue.length,true);
 });
@@ -422,8 +423,14 @@ $("playBtn").onclick=async()=>{
   if(audio.paused){try{await audio.play()}catch(e){loadSong(idx,true)}}
   else audio.pause();
 };
-$("nextBtn").onclick=()=>{if(queue.length)loadSong((idx+1)%queue.length,true)};
-$("prevBtn").onclick=()=>{if(queue.length)loadSong((idx-1+queue.length)%queue.length,true)};
+function noteSkip(){
+  const song=queue[idx];if(!song)return;
+  const d=audio.duration||0,c=audio.currentTime||0;
+  if(c>5&&(!d||c/d<0.5))fmBump(song,-2);
+  else if(d&&c/d>=0.8)fmBump(song,2);
+}
+$("nextBtn").onclick=()=>{if(queue.length){noteSkip();loadSong((idx+1)%queue.length,true)}};
+$("prevBtn").onclick=()=>{if(queue.length){noteSkip();loadSong((idx-1+queue.length)%queue.length,true)}};
 if("mediaSession"in navigator){
   navigator.mediaSession.setActionHandler("play",()=>audio.play());
   navigator.mediaSession.setActionHandler("pause",()=>audio.pause());
@@ -465,6 +472,15 @@ function recordSearch(kw){
   searches=searches.slice(0,60);
   try{localStorage.setItem("tingge.searches.v1",JSON.stringify(searches))}catch(e){}
 }
+// 私人FM反馈权重：听完+3、收藏+5、跳过-2，越听越准
+let fm={artists:{},songs:{}};
+try{fm=JSON.parse(localStorage.getItem("tingge.fm.v1")||"{}");fm.artists=fm.artists||{};fm.songs=fm.songs||{}}catch(e){}
+function fmBump(song,delta){
+  if(!song)return;
+  String(song.artist||"").split("/").forEach(a=>{a=a.trim();if(a)fm.artists[a]=(fm.artists[a]||0)+delta});
+  const k=song.name+" - "+song.artist;fm.songs[k]=(fm.songs[k]||0)+delta;
+  try{localStorage.setItem("tingge.fm.v1",JSON.stringify(fm))}catch(e){}
+}
 function tasteProfile(){
   const artistCount={},songs=[];
   const add=(name,artist,w)=>{
@@ -474,8 +490,12 @@ function tasteProfile(){
   };
   playlists.forEach(pl=>pl.songs.forEach(s=>add(s.name,s.artist,3)));
   history.slice(0,40).forEach(h=>add(h.name,h.artist,Math.min(h.plays||1,5)));
-  const artists=Object.keys(artistCount).sort((a,b)=>artistCount[b]-artistCount[a]).slice(0,12);
-  return{artists:artists,songs:songs.slice(0,30),searches:searches.slice().sort((a,b)=>(b.count-a.count)||(b.ts-a.ts)).slice(0,15).map(x=>x.kw)};
+  Object.keys(fm.artists).forEach(a=>{artistCount[a]=(artistCount[a]||0)+fm.artists[a]*2});
+  const likedSongs=Object.keys(fm.songs).filter(k=>fm.songs[k]>0).sort((a,b)=>fm.songs[b]-fm.songs[a]);
+  const disliked=Object.keys(fm.songs).filter(k=>fm.songs[k]<0).sort((a,b)=>fm.songs[a]-fm.songs[b]);
+  const artists=Object.keys(artistCount).filter(a=>artistCount[a]>0).sort((a,b)=>artistCount[b]-artistCount[a]).slice(0,12);
+  return{artists:artists,songs:likedSongs.concat(songs).slice(0,30),avoid:disliked.slice(0,15),
+    searches:searches.slice().sort((a,b)=>(b.count-a.count)||(b.ts-a.ts)).slice(0,15).map(x=>x.kw)};
 }
 function dayPart(){
   const h=new Date().getHours();
@@ -515,9 +535,9 @@ async function zhipuPicks(part,taste){
       method:"POST",signal:c.signal,
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({
-        hour:new Date().getHours(),mood:part.mood,
+        hour:new Date().getHours(),mood:part.mood+"；80年代、90年代、00年代(2000-2009)每年代至少3首、混合挑",
         tasteArtists:taste.artists,tasteSongs:taste.songs,tasteSearches:taste.searches||[],
-        avoid:queue.map(s=>s.name+" - "+s.artist).slice(0,15)
+        avoid:(taste.avoid||[]).concat(queue.map(s=>s.name+" - "+s.artist)).slice(0,15)
       })
     });
     if(!r.ok)throw new Error(r.status);
@@ -528,9 +548,10 @@ async function zhipuPicks(part,taste){
 }
 async function rulePicks(part,taste,onSong){
   const seeds=[],seen=new Set();
-  taste.artists.concat(part.seeds).forEach(a=>{if(a&&!seen.has(a)){seen.add(a);seeds.push(a)}});
-  const shuffled=seeds.slice(0,6).concat(seeds.slice(6).sort(()=>Math.random()-.5));
-  const list=shuffled.slice(0,6);
+  const eraSeeds=["邓丽君","罗大佑","蔡琴","王菲","张学友","刘德华","周杰伦","林俊杰","孙燕姿"];
+  taste.artists.concat(part.seeds,eraSeeds).forEach(a=>{if(a&&!seen.has(a)){seen.add(a);seeds.push(a)}});
+  const head=seeds.slice(0,2),rest=seeds.slice(2).sort(()=>Math.random()-.5);
+  const list=head.concat(rest).slice(0,8);
   const out=[],usedArtist=new Set(),usedSong=new Set();
   let cur=0;
   async function worker(){
@@ -695,7 +716,7 @@ function addToPlaylist(song){
   }
   if(pl.songs.some(s=>s.id===song.id&&s.source===song.source)){toast("歌单里已经有这首了");return}
   pl.songs.push({id:song.id,name:song.name,artist:song.artist,album:song.album||"",pic_id:song.pic_id||"",url_id:song.url_id,lyric_id:song.lyric_id,source:song.source,pic:song.pic||""});
-  savePlaylists();toast("已加入「"+pl.name+"」");renderList();
+  fmBump(song,5);savePlaylists();toast("已加入「"+pl.name+"」");renderList();
 }
 function renderSearch(){
   const body=$("searchBody");body.innerHTML="";
