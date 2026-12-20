@@ -35,15 +35,16 @@ body{
 .stage{position:relative;width:min(66vw,300px);aspect-ratio:1;margin-top:4.5dvh;flex:none}
 .vinyl{
   position:absolute;inset:0;border-radius:50%;
-  background:
-    radial-gradient(circle at 50% 50%,transparent 0 31%,rgba(255,255,255,.05) 32%,transparent 34%),
-    repeating-radial-gradient(circle at 50% 50%,#17171c 0 3px,#202027 3px 6px);
   box-shadow:0 26px 46px rgba(30,20,50,.35),inset 0 0 0 1px rgba(255,255,255,.06);
 }
-.vinyl.spin{animation:spin 9s linear infinite}
+.vinyl::before{content:"";position:absolute;inset:0;border-radius:50%;
+  background:
+    radial-gradient(circle at 50% 50%,transparent 0 31%,rgba(255,255,255,.05) 32%,transparent 34%),
+    repeating-radial-gradient(circle at 50% 50%,#17171c 0 3px,#202027 3px 6px);}
+.vinyl.spin::before{animation:spin 9s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 .label{
-  position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  z-index:2;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
   width:37%;height:37%;border-radius:50%;background:#fa2d48;
   display:flex;align-items:center;justify-content:center;text-align:center;
   color:#fff;font-weight:700;font-size:clamp(15px,4.6vw,21px);padding:12%;
@@ -67,6 +68,7 @@ body{
 .arm .base{position:absolute;right:0;top:0;width:44px;height:44px;border-radius:50%;background:rgba(235,235,240,.92);box-shadow:0 6px 16px rgba(0,0,0,.14),inset 0 0 0 1px rgba(0,0,0,.05)}
 .arm .rod{position:absolute;right:20px;top:20px;width:3px;height:88%;background:linear-gradient(#fff,#cfcfd8);border-radius:2px;transform:rotate(38deg);transform-origin:top center;box-shadow:0 2px 6px rgba(0,0,0,.18)}
 .arm .head{position:absolute;left:6%;bottom:2%;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 3px 8px rgba(0,0,0,.25)}
+.title,.artist,.lyrics .l{direction:ltr;unicode-bidi:isolate;writing-mode:horizontal-tb;transform:translateZ(0);-webkit-transform:translateZ(0);font-family:"PingFang SC",-apple-system,BlinkMacSystemFont,sans-serif}
 .title{margin-top:3.6dvh;font-size:clamp(26px,7.4vw,34px);font-weight:700;letter-spacing:.5px;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .artist{margin-top:5px;font-size:17px;color:#8a8a8e;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lyrics-wrap{position:relative;width:100%;margin-top:3dvh}
@@ -353,11 +355,13 @@ function parseLrc(text){
     if(!m)continue;
     const t=parseInt(m[1])*60+parseFloat(m[2]);
     const txt=m[3].trim();
-    if(txt)out.push({t:t,txt:txt});
+    if(txt&&!/^(作詞|作词|作曲|編曲|编曲|詞曲|词曲|詞|词|曲|製作人|制作人|監製|监制|混音|錄音|录音|和聲|和声|吉他|貝斯|贝斯|母帶|母带|出品|發行|发行|OP|SP|Lyricist|Composer|Arranger|Producer)\s*[:：]/i.test(txt))out.push({t:t,txt:txt});
   }
   out.sort((a,b)=>a.t-b.t);
   return out;
 }
+const T2S={"溫":"温","愛":"爱","夢":"梦","淚":"泪","聽":"听","歌":"歌","風":"风","雲":"云","後":"后","來":"来","時":"时","間":"间","這":"这","個":"个","們":"们","為":"为","與":"与","無":"无","麼":"么","還":"还","過":"过","裡":"里","點":"点","開":"开","關":"关","見":"见","說":"说","話":"话","誰":"谁","讓":"让","給":"给","對":"对","當":"当","從":"从","將":"将","會":"会","長":"长","遠":"远","邊":"边","裡":"里","麼":"么","樣":"样","嗎":"吗","嗎":"吗","樂":"乐","歡":"欢","傷":"伤","離":"离","別":"别","記":"记","憶":"忆","懷":"怀","戀":"恋","情":"情","藍":"蓝","紅":"红","綠":"绿","黃":"黄","銀":"银","鐵":"铁","聲":"声","響":"响","靜":"静","輕":"轻","飛":"飞","鳥":"鸟","魚":"鱼","馬":"马","龍":"龙","鳳":"凤","華":"华","國":"国","臺":"台","灣":"湾","鄭":"郑","陳":"陈","張":"张","劉":"刘","楊":"杨","黃":"黄","周":"周","吳":"吴","徐":"徐","孫":"孙","胡":"胡","朱":"朱","高":"高","林":"林","何":"何","郭":"郭","羅":"罗","梁":"梁","宋":"宋","謝":"谢","韓":"韩","唐":"唐","馮":"冯","鄧":"邓","曹":"曹","彭":"彭","曾":"曾","蕭":"萧","田":"田","董":"董","袁":"袁","潘":"潘","蔡":"蔡","蔣":"蒋","余":"余","葉":"叶","蘇":"苏","程":"程","魏":"魏","呂":"吕","丁":"丁","任":"任","沈":"沈","姚":"姚","盧":"卢","姜":"姜","崔":"崔","鍾":"钟","譚":"谭","陸":"陆","範":"范","金":"金","石":"石","廖":"廖","賈":"贾","夏":"夏","韋":"韦","付":"付","方":"方","白":"白","鄒":"邹","孟":"孟","熊":"熊","秦":"秦","邱":"邱","江":"江","尹":"尹","薛":"薛","閆":"闫","段":"段","雷":"雷","侯":"侯","龍":"龙","史":"史","陶":"陶","黎":"黎","賀":"贺","顧":"顾","毛":"毛","郝":"郝","龔":"龚","邵":"邵","萬":"万","錢":"钱","嚴":"严","覃":"覃","武":"武","戴":"戴","莫":"莫","孔":"孔","向":"向","湯":"汤"};
+function simp(t){return String(t||"").replace(/[\u4e00-\u9fff]/g,c=>T2S[c]||c)}
 function fmt(s){if(!isFinite(s)||s<0)s=0;s=Math.floor(s);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function setPlayIcon(){
   $("playIcon").innerHTML=playing?'<path d="M7 5h4v14H7zM13 5h4v14h-4z"/>':'<path d="M8 5v14l11-7z"/>';
@@ -374,9 +378,9 @@ async function loadSong(i,autoplay){
   if(i<0||i>=queue.length)return;
   idx=i;const song=queue[i];loading=true;
   updateHeart();
-  $("title").textContent=song.name;
-  $("artist").textContent=song.artist||"";
-  $("labelText").textContent=song.name.slice(0,6);
+  $("title").textContent=simp(song.name);
+  $("artist").textContent=simp(song.artist||"");
+  $("labelText").textContent=simp(song.name).slice(0,6);
   $("vinylLabel").classList.remove("has-pic");$("coverImg").removeAttribute("src");
   setCover(song);
   lyrics=[];lrcIdx=-2;showLyrics(-1);
