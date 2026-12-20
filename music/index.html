@@ -45,16 +45,16 @@ body{
 @keyframes spin{to{transform:rotate(360deg)}}
 .label{
   z-index:2;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:37%;height:37%;border-radius:50%;background:#fa2d48;
+  width:37%;height:37%;border-radius:50%;background:radial-gradient(circle at 50% 50%,#2a0a3d 0%,#12081f 70%);box-shadow:inset 0 0 24px rgba(255,45,150,.45),0 0 22px rgba(0,229,255,.35);
   display:flex;align-items:center;justify-content:center;text-align:center;
   color:#fff;font-weight:700;font-size:clamp(15px,4.6vw,21px);padding:12%;
-  overflow:hidden;line-height:1.25;word-break:break-all;
+  overflow:hidden;line-height:1.25;word-break:break-all;padding:0;
 }
 .label::after{content:"";position:absolute;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 3px #d8d8de}
 .label span{position:relative;z-index:1;transform:translateY(-17px)}
 .label img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:none}
-.label.has-pic img{display:block}
-.label.has-pic span{display:none}
+.label img,.label span{display:none!important}
+.label canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:50%}
 .timer-big{font-size:44px;font-weight:700;text-align:center;margin:6px 0 2px;font-variant-numeric:tabular-nums}
 .timer-big small{font-size:17px;color:#8a8a8e;font-weight:500}
 .timer-slider{width:100%;margin:18px 0 6px;-webkit-appearance:none;appearance:none;height:6px;border-radius:3px;background:linear-gradient(to right,#fa2d48 var(--p,25%),rgba(120,120,128,.22) var(--p,25%));outline:none}
@@ -148,7 +148,7 @@ body{
 <div class="card">
   <div class="pill" id="aiPill" role="button" aria-label="搜歌"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#fa2d48" stroke-width="2.6" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/></svg><span id="aiText">AI 推荐 · 搜歌</span></div>
   <div class="stage">
-    <div class="vinyl" id="vinyl"><div class="label" id="vinylLabel"><img id="coverImg" alt=""><span id="labelText">听歌</span></div></div>
+    <div class="vinyl" id="vinyl"><div class="label" id="vinylLabel"><canvas id="neonCanvas" width="300" height="300"></canvas><img id="coverImg" alt=""><span id="labelText">听歌</span></div></div>
     <div class="arm" id="arm"><div class="rod"></div><div class="base"></div><div class="head"></div></div>
   </div>
   <div class="title" id="title">正在为你选歌…</div>
@@ -818,6 +818,37 @@ $("timerSong").onclick=()=>{
 $("timerOff").onclick=()=>{clearTimer();closeSheets();toast("定时已关")};
 setPlayIcon();
 aiRecommend();
+
+// 霓虹律动（模拟频谱：跨域音频接 WebAudio 会被浏览器静音，故不接音频链路）
+(function(){
+  const cv=$("neonCanvas");if(!cv)return;const ctx=cv.getContext("2d");
+  const bars=40,vals=new Array(bars).fill(.15);let t=0;
+  function draw(){
+    t+=playing?0.09:0.018;
+    const W=cv.width,H=cv.height,cx=W/2,cy=H/2;
+    ctx.clearRect(0,0,W,H);
+    const pulse=playing?1+Math.sin(t*2.2)*0.06:1;
+    for(let i=0;i<bars;i++){
+      const target=playing?0.25+0.75*Math.abs(Math.sin(t*1.7+i*0.85)*Math.sin(t*0.63+i*1.7)):0.12+0.08*Math.sin(t+i*0.5);
+      vals[i]+=(target-vals[i])*0.35;
+      const a=i/bars*Math.PI*2-Math.PI/2;
+      const r0=52*pulse,r1=r0+48+vals[i]*46;
+      const hue=315-i/bars*140;
+      ctx.strokeStyle=`hsl(${hue} 100% 68%)`;ctx.lineWidth=7;ctx.lineCap="round";
+      ctx.shadowColor=`hsl(${hue} 100% 65%)`;ctx.shadowBlur=14;
+      ctx.beginPath();
+      ctx.moveTo(cx+Math.cos(a)*r0,cy+Math.sin(a)*r0);
+      ctx.lineTo(cx+Math.cos(a)*r1,cy+Math.sin(a)*r1);
+      ctx.stroke();
+    }
+    ctx.shadowBlur=18;ctx.shadowColor="#ff2d96";
+    ctx.fillStyle="#ff2d96";ctx.beginPath();ctx.arc(cx,cy,16*pulse,0,Math.PI*2);ctx.fill();
+    ctx.shadowColor="#00e5ff";ctx.strokeStyle="rgba(0,229,255,.85)";ctx.lineWidth=3;
+    ctx.beginPath();ctx.arc(cx,cy,34*pulse,0,Math.PI*2);ctx.stroke();
+    requestAnimationFrame(draw);
+  }
+  draw();
+})();
 </script>
 </body>
 </html>
