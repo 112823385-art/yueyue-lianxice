@@ -11,10 +11,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261221-0005-likedonly">
-<!-- tingge-version:20261221-0005-likedonly -->
+<meta name="app-version" content="20261221-0010-original">
+<!-- tingge-version:20261221-0010-original -->
 <script>
-(function(){var V="20261221-0005-likedonly";
+(function(){var V="20261221-0010-original";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -198,7 +198,7 @@ body{
     <div class="sep"></div>
     <button id="timerBtn">定时</button>
   </div>
-  <div class="ver">v0005</div>
+  <div class="ver">v0010</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -260,12 +260,43 @@ async function fetchJson(url,tries,timeoutMs){
   throw err;
 }
 function httpsPic(u){return String(u||"").replace(/^http:\/\//,"https://")}
+// 正版过滤：宁缺毋滥。只认原唱官方版本，翻唱/live/直播/伴奏等一律不要，没正版跳过换歌
+function normStrict(s){return simp(String(s||"")).toLowerCase().replace(/[\s《》〈〉【】\[\]()（）\-_·.。!！?？'"“”‘’\/\\|&＆、,，:：;；+]/g,"")}
+function baseTitle(s){return normStrict(String(s||"").replace(/\s*[\(（【\[][^)）】\]]*[\)）】\]]\s*/g," "))}
+function artistList(s){return String(s||"").split(/\s*(?:\/|、|&|＆|,|，|feat\.?|ft\.?|with)\s*/i).map(normStrict).filter(Boolean)}
+function artistExact(hitArtist,wantArtist){
+  const A=artistList(hitArtist),B=artistList(wantArtist);
+  return A.length>0&&B.length>0&&B.every(x=>A.indexOf(x)>=0);
+}
+function isBadVersion(song){
+  if(!song)return true;
+  const name=String(song.name||""),album=String(song.album||""),artist=String(song.artist||"");
+  const text=name+" "+album;
+  if(/翻唱|伴奏|直播|现场|演唱会|弹唱|清唱|路演|街头卖唱|试听|karaoke|ktv|instrumental|remix|混音版|dj版|加速版|减速版|抖音版|快手版|网红版|钢琴版|吉他版|尤克里里版|音乐盒|铃声|剪辑版|纯音乐版|无人声|off\s*vocal|backing\s*track/i.test(text))return true;
+  if(/(?:^|[\s\-_（(【\[])live(?:$|[\s\-_）)】\]]|版|version)/i.test(text))return true;
+  if(/(?:^|[\s\-_（(【\[])cover(?:$|[\s\-_）)】\]]|版|version)/i.test(text))return true;
+  if(/(?:^|[\s\-_（(【\[])demo(?:$|[\s\-_）)】\]]|版|version)/i.test(text))return true;
+  if(/翻唱|直播|弹唱|每晚.*点唱|点唱直播/.test(artist))return true;
+  return false;
+}
+function isOriginalHit(hit,want){
+  return !!hit&&!!want&&!isBadVersion(hit)&&baseTitle(hit.name)===baseTitle(want.name)&&artistExact(hit.artist,want.artist);
+}
+function bestOriginal(found,want){
+  const hits=(found||[]).filter(x=>isOriginalHit(x,want));
+  hits.sort((a,b)=>{
+    const score=x=>(normStrict(x.name)===normStrict(want.name)?2:0)+(x.album?1:0);
+    return score(b)-score(a);
+  });
+  return hits[0]||null;
+}
+
 function gd(params){return GD+"?"+new URLSearchParams(params).toString()}
 const searchCache=new Map();
 async function searchSongs(kw){
   if(searchCache.has(kw))return searchCache.get(kw);
   const gdP=(async()=>{
-    const d=await fetchJson(gd({types:"search",source:"netease",name:kw,count:15}),1,7000);
+    const d=await fetchJson(gd({types:"search",source:"netease",name:kw,count:30}),1,7000);
     if(!Array.isArray(d)||!d.length)throw new Error("empty");
     return d.map(s=>({id:String(s.id),name:s.name,artist:(s.artist||[]).join(" / "),album:s.album||"",pic_id:s.pic_id||"",url_id:String(s.url_id||s.id),lyric_id:String(s.lyric_id||s.id),source:"netease"}));
   })();
@@ -275,12 +306,16 @@ async function searchSongs(kw){
     if(!items.length)throw new Error("empty");
     return items.map(i=>({id:String(i.id),name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / "),album:"",pic_id:"",url_id:String(i.id),lyric_id:String(i.id),source:"netease",pic:httpsPic(i.picurl||""),directUrl:i.url||""}));
   })();
-  // 谁先回来用谁；oiapi 先到时多等 0.8 秒给 GD（原唱命中更准），不串行干等
+  // 两源合并找正版：先到先用，另一源多等1.5秒合并去重，原唱命中率更高
   const first=await Promise.any([gdP.then(v=>({v,gd:true})),oiP.then(v=>({v,gd:false}))]).catch(()=>null);
   if(!first)return[];
-  if(first.gd){searchCache.set(kw,first.v);return first.v}
-  const gdSoon=await Promise.race([gdP.catch(()=>null),new Promise(r=>setTimeout(()=>r(null),800))]);
-  const out=gdSoon&&gdSoon.length?gdSoon:first.v;searchCache.set(kw,out);return out;
+  const other=await Promise.race([(first.gd?oiP:gdP).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),1500))]);
+  const seen=new Set(),out=[];
+  (first.gd?first.v.concat(other||[]):(other||[]).concat(first.v)).forEach(x=>{
+    const k=String(x.id)+"|"+normStrict(x.name)+"|"+normStrict(x.artist);
+    if(!seen.has(k)){seen.add(k);out.push(x)}
+  });
+  searchCache.set(kw,out);return out;
 }
 async function gdUrl(song,br){
   const d=await fetchJson(gd({types:"url",source:song.source||"netease",id:song.url_id||song.id,br:br}),1,4000);
@@ -288,12 +323,12 @@ async function gdUrl(song,br){
   throw new Error("gd empty");
 }
 async function refreshSongIds(song){
-  const found=await searchSongs(song.name+" "+(song.artist||""));
-  const hit=found.find(x=>normName(x.name)===normName(song.name)&&normName(x.artist)===normName(song.artist))||
-            found.find(x=>normName(x.name)===normName(song.name))||found[0];
-  if(!hit)throw new Error("refresh empty");
+  const found=await searchSongs(String(song.name).replace(/\s*[\(（【\[][^)）】\]]*[\)）】\]]\s*/g," ").trim()+" "+(song.artist||""));
+  const hit=bestOriginal(found,song);
+  if(!hit)throw new Error("no original version");
   const changed=String(hit.id)!==String(song.id);
   song.id=hit.id;song.url_id=hit.url_id;song.lyric_id=hit.lyric_id;
+  song.name=hit.name;song.artist=hit.artist;if(hit.album)song.album=hit.album;
   if(hit.pic_id)song.pic_id=hit.pic_id;
   if(hit.directUrl)song.directUrl=hit.directUrl;
   return changed;
@@ -313,9 +348,8 @@ function urlCandidates(song){
   push("oiapi",async()=>{
     const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+(song.artist||"")),1,9000);
     const items=((d&&d.data&&d.data.items)||[]).filter(i=>i.url);
-    const hit=items.find(i=>String(i.id)===String(song.id)&&i.url.indexOf("jd-musicrep-ts")<0)||
-              items.find(i=>normName(i.name)===normName(song.name)&&i.url.indexOf("jd-musicrep-ts")<0)||
-              items.find(i=>i.url.indexOf("jd-musicrep-ts")<0)||items[0];
+    const hit=items.find(i=>i.url.indexOf("jd-musicrep-ts")<0&&String(i.id)===String(song.id)&&!isBadVersion({name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / ")}))||
+              items.find(i=>i.url.indexOf("jd-musicrep-ts")<0&&isOriginalHit({name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / ")},song));
     if(hit&&hit.url)return httpsPic(hit.url);
     throw new Error("oiapi empty");
   });
@@ -363,7 +397,7 @@ async function picCandidates(song){
       try{
         const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(kw),1,12000);
         const items=((d&&d.data&&d.data.items)||[]).filter(i=>i.picurl);
-        const hit=items.find(i=>String(i.id)===String(song.id))||items.find(i=>normName(i.name)===normName(song.name))||items[0];
+        const hit=items.find(i=>String(i.id)===String(song.id))||items.find(i=>isOriginalHit({name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / ")},song));
         if(hit)return hit.picurl;
       }catch(e){}
     }
@@ -509,6 +543,17 @@ async function loadSong(i,autoplay,skip){
   }).catch(()=>{});
   renderList();
   maybeRefill(false);
+  if(isBadVersion(song)){
+    try{await refreshSongIds(song);if(gen!==loadGen)return;
+      $("title").textContent=simp(song.name);$("artist").textContent=simp(song.artist||"");updateHeart();renderList();
+    }catch(e){
+      if(gen!==loadGen)return;loading=false;
+      const maxSkip0=Math.min(queue.length-1,4);
+      if(skip<maxSkip0){toast("没找到正版，换一首");loadSong((idx+1)%queue.length,autoplay,skip+1)}
+      else{wantPlay=false;playing=false;setPlayIcon();toast("没找到正版")}
+      return;
+    }
+  }
   const r=await tryCandidates(song,urlCandidates(song),autoplay,gen);
   if(gen!==loadGen)return;
   loading=false;
@@ -677,9 +722,8 @@ async function resolvePicks(picks,onSong){
       const p=list[cur++];
       try{
         const found=await searchSongs(p.name+" "+(p.artist||""));
-        const hit=found.find(s=>normName(s.name)===normName(p.name))||
-                  found.find(s=>normName(s.name).indexOf(normName(p.name))>=0)||found[0];
-        if(!hit)continue;
+        const hit=bestOriginal(found,p);
+        if(!hit)continue; // 没正版宁可跳过，不拿翻唱/live凑数
         const sKey=songKey(hit);
         const hArtist=normName(String(hit.artist).split("/")[0]);
         if(usedSong.has(sKey)||usedArtist.has(hArtist)||out.length>=12)continue;
@@ -698,7 +742,7 @@ async function zhipuPicks(part,taste){
       method:"POST",signal:c.signal,
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({
-        hour:new Date().getHours(),mood:"年代定版覆盖旧规则：2000年后约6首、90年代约4首、80年代最多1首、不要更老；"+part.mood,
+        hour:new Date().getHours(),mood:"只要原唱官方版本，不要翻唱/live/直播/伴奏版；年代定版覆盖旧规则：2000年后约6首、90年代约4首、80年代最多1首、不要更老；"+part.mood,
         tasteArtists:taste.artists,tasteSongs:taste.songs,tasteSearches:taste.searches||[],
         avoid:(taste.avoid||[]).concat(queue.map(s=>s.name+" - "+s.artist)).slice(0,15)
       })
@@ -722,8 +766,8 @@ async function rulePicks(part,taste,onSong){
       const artist=list[cur++];
       try{
         const found=await searchSongs(artist);
-        const cands=found.filter(s=>!usedSong.has(songKey(s))&&!usedArtist.has(normName(String(s.artist).split("/")[0])));
-        const hit=cands.find(s=>!/live|现场|演唱会/i.test(s.name))||cands[0];
+        const cands=found.filter(s=>!isBadVersion(s)&&artistExact(s.artist,artist)&&!usedSong.has(songKey(s))&&!usedArtist.has(normName(String(s.artist).split("/")[0])));
+        const hit=cands[0];
         if(!hit)continue;
         usedSong.add(songKey(hit));
         usedArtist.add(normName(String(hit.artist).split("/")[0]));
@@ -736,7 +780,7 @@ async function rulePicks(part,taste,onSong){
 }
 let aiBusy=false,aiGen=0;
 function saveQueueCache(){try{localStorage.setItem("tingge.queue.v1",JSON.stringify(queue.map(s=>({id:s.id,name:s.name,artist:s.artist,album:s.album||"",pic_id:s.pic_id||"",url_id:s.url_id,lyric_id:s.lyric_id,source:s.source,pic:s.pic||""}))))}catch(e){}}
-function loadQueueCache(){try{const q=JSON.parse(localStorage.getItem("tingge.queue.v1")||"[]");return Array.isArray(q)?q.filter(s=>s&&s.name):[]}catch(e){return[]}}
+function loadQueueCache(){try{const q=JSON.parse(localStorage.getItem("tingge.queue.v1")||"[]");return Array.isArray(q)?q.filter(s=>s&&s.name&&!isBadVersion(s)):[]}catch(e){return[]}}
 async function aiRecommend(){
   if(aiBusy)return;aiBusy=true;
   const gen=++aiGen;
@@ -951,7 +995,7 @@ async function doSearch(){
   if(!kw)return;
   recordSearch(kw);
   toast("搜索中…");
-  try{searchResults=await searchSongs(kw)}catch(e){searchResults=[]}
+  try{searchResults=(await searchSongs(kw)).filter(x=>!isBadVersion(x))}catch(e){searchResults=[]}
   renderSearch();
 }
 $("searchBtn").onclick=doSearch;
