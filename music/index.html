@@ -11,14 +11,17 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261220-2308-era9000">
-<!-- tingge-version:20261220-2308-era9000 -->
+<meta name="app-version" content="20261220-2312-cleanlayout">
+<!-- tingge-version:20261220-2312-cleanlayout -->
 <script>
-(function(){var V="20261220-2308-era9000";
-try{if(sessionStorage.getItem("tingge-ver-check")==V)return;sessionStorage.setItem("tingge-ver-check",V);}catch(e){}
-fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
-var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);if(m&&m[1]!==V){location.replace(location.pathname+"?v="+m[1]);}
-}).catch(function(){});
+(function(){var V="20261220-2312-cleanlayout";
+function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
+var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
+if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
+}).catch(function(){});}
+check();
+addEventListener("pageshow",check);
+document.addEventListener("visibilitychange",function(){if(!document.hidden)check();});
 })();
 </script>
 <title>听歌</title>
@@ -49,7 +52,7 @@ body{
 .vinyl{
   position:absolute;inset:0;border-radius:50%;
   box-shadow:0 26px 46px rgba(30,20,50,.35),inset 0 0 0 1px rgba(255,255,255,.06);
-  animation:spin 9s linear infinite;animation-play-state:paused;will-change:transform;
+  animation:spin 8s linear infinite;animation-play-state:paused;
 }
 .vinyl.spin{animation-play-state:running}
 .vinyl::before{content:"";position:absolute;inset:0;border-radius:50%;
@@ -57,15 +60,16 @@ body{
     radial-gradient(circle at 50% 50%,transparent 0 31%,rgba(255,255,255,.05) 32%,transparent 34%),
     repeating-radial-gradient(circle at 50% 50%,#17171c 0 3px,#202027 3px 6px);}
 @keyframes spin{to{transform:rotate(360deg)}}
+.vinyl::after{content:"";position:absolute;top:4.2%;left:50%;width:9px;height:9px;margin-left:-4.5px;border-radius:50%;background:rgba(255,255,255,.9);box-shadow:0 0 9px rgba(255,255,255,.65)}
 .label{
-  z-index:2;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  z-index:2;position:absolute;inset:0;margin:auto;
   width:37%;height:37%;border-radius:50%;background:radial-gradient(circle at 50% 50%,#2a0a3d 0%,#12081f 70%);box-shadow:inset 0 0 24px rgba(255,45,150,.45),0 0 22px rgba(0,229,255,.35);
   display:flex;align-items:center;justify-content:center;text-align:center;
   color:#fff;font-weight:700;font-size:clamp(15px,4.6vw,21px);padding:12%;
   overflow:hidden;line-height:1.25;word-break:break-all;padding:0;
 }
 .label::after{content:"";position:absolute;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 3px #d8d8de}
-.label span{position:relative;z-index:1;transform:translateY(-17px)}
+.label span{position:relative;z-index:1}
 .label img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;border-radius:50%;display:none}
 .label img,.label span{display:none!important}
 .label canvas{position:absolute;inset:0;width:100%;height:100%;border-radius:50%}
@@ -82,14 +86,14 @@ body{
 .arm .base{position:absolute;right:0;top:0;width:44px;height:44px;border-radius:50%;background:rgba(235,235,240,.92);box-shadow:0 6px 16px rgba(0,0,0,.14),inset 0 0 0 1px rgba(0,0,0,.05)}
 .arm .rod{position:absolute;right:20px;top:20px;width:3px;height:88%;background:linear-gradient(#fff,#cfcfd8);border-radius:2px;transform:rotate(38deg);transform-origin:top center;box-shadow:0 2px 6px rgba(0,0,0,.18)}
 .arm .head{position:absolute;left:6%;bottom:2%;width:15px;height:15px;border-radius:50%;background:#fff;box-shadow:0 3px 8px rgba(0,0,0,.25)}
-.title,.artist,.lyrics .l{direction:ltr;unicode-bidi:isolate;writing-mode:horizontal-tb;transform:none!important;-webkit-transform:none!important}
+.meta{width:100%;text-align:center}
 .title{margin-top:3.6dvh;font-size:clamp(26px,7.4vw,34px);font-weight:700;letter-spacing:.5px;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .artist{margin-top:5px;font-size:17px;color:#8a8a8e;text-align:center;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .lyrics-wrap{position:relative;width:100%;margin-top:3dvh}
 .lyrics{height:104px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:9px;text-align:center;width:100%;padding:0 46px}
-.lyrics .l{font-size:16px;color:#a7a7ad;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:all .35s}
+.lyrics .l{font-size:16px;color:#a7a7ad;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;transition:font-size .35s,color .35s}
 .lyrics .cur{font-size:clamp(20px,5.8vw,25px);font-weight:700;color:#1c1c1e}
-.heart{position:absolute;right:-4px;top:50%;transform:translateY(-50%);width:46px;height:46px;border:none;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
+.heart{position:absolute;right:-4px;top:0;bottom:0;margin:auto 0;width:46px;height:46px;border:none;background:none;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}
 .heart svg{width:30px;height:30px;fill:none;stroke:#c7c7cc;stroke-width:1.8;transition:all .2s}
 .heart.on svg{fill:#fa2d48;stroke:#fa2d48}
 .heart.pop svg{animation:heartPop .35s ease}
@@ -98,7 +102,7 @@ body{
 .bar{position:relative;height:22px;display:flex;align-items:center;cursor:pointer;touch-action:none}
 .bar .track{position:relative;width:100%;height:4px;border-radius:2px;background:rgba(60,60,67,.18)}
 .bar .fill{position:absolute;left:0;top:0;height:100%;width:0;border-radius:2px;background:#fa2d48}
-.bar .knob{position:absolute;top:50%;left:0;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.28);transform:translate(-50%,-50%)}
+.bar .knob{position:absolute;top:50%;left:0;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border-radius:50%;background:#fff;box-shadow:0 1px 5px rgba(0,0,0,.28)}
 .times{display:flex;justify-content:space-between;font-size:14px;color:#8a8a8e;font-variant-numeric:tabular-nums;margin-top:1px}
 .controls{display:flex;align-items:center;justify-content:center;gap:52px;margin-top:1.6dvh}
 .btn{border:none;background:none;cursor:pointer;color:#1c1c1e;display:flex;align-items:center;justify-content:center}
@@ -115,16 +119,16 @@ body{
 .bottom .sep{width:1px;height:18px;background:rgba(60,60,67,.2)}
 .bottom button.on{color:#fa2d48;font-weight:600}
 .toast{
-  position:absolute;left:50%;bottom:calc(env(safe-area-inset-bottom) + 96px);transform:translateX(-50%) translateY(8px);
+  position:absolute;left:0;right:0;margin:0 auto;width:fit-content;bottom:calc(env(safe-area-inset-bottom) + 96px);
   background:rgba(28,28,30,.88);color:#fff;font-size:14px;padding:9px 18px;border-radius:999px;
-  opacity:0;pointer-events:none;transition:all .3s;white-space:nowrap;z-index:60;
+  opacity:0;pointer-events:none;transition:opacity .3s;white-space:nowrap;z-index:60;
 }
-.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.toast.show{opacity:1}
 .mask{position:fixed;inset:0;background:rgba(40,30,55,.28);opacity:0;pointer-events:none;transition:opacity .3s;z-index:40}
 .mask.show{opacity:1;pointer-events:auto}
 .sheet{
   position:fixed;left:0;right:0;bottom:0;z-index:50;max-height:78dvh;
-  background:rgba(250,250,252,.94);backdrop-filter:blur(30px);-webkit-backdrop-filter:blur(30px);
+  background:rgba(250,250,252,.98);
   border-radius:30px 30px 0 0;padding:10px 20px calc(env(safe-area-inset-bottom) + 18px);
   transform:translateY(105%);transition:transform .38s cubic-bezier(.32,.72,.24,1);
   display:flex;flex-direction:column;
@@ -156,6 +160,7 @@ body{
   font-size:17px;cursor:pointer;font-family:inherit;color:#1c1c1e;
 }
 .timer-grid button.on{background:#fa2d48;color:#fff;font-weight:600}
+.ver{position:absolute;right:16px;bottom:8px;font-size:10px;color:#c2c2ca;letter-spacing:.3px}
 </style>
 </head>
 <body>
@@ -165,6 +170,7 @@ body{
     <div class="vinyl" id="vinyl"><div class="label" id="vinylLabel"><canvas id="neonCanvas" width="300" height="300"></canvas><img id="coverImg" alt=""><span id="labelText">听歌</span></div></div>
     <div class="arm" id="arm"><div class="rod"></div><div class="base"></div><div class="head"></div></div>
   </div>
+  <div class="meta">
   <div class="title" id="title">正在为你选歌…</div>
   <div class="artist" id="artist">稍等一下</div>
   <div class="lyrics-wrap">
@@ -174,6 +180,7 @@ body{
       <div class="l" id="lNext"></div>
     </div>
     <button class="heart" id="heartBtn" aria-label="加入我喜欢"><svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg></button>
+  </div>
   </div>
   <div class="progress">
     <div class="bar" id="bar"><div class="track"><div class="fill" id="fill"></div><div class="knob" id="knob"></div></div></div>
@@ -190,6 +197,7 @@ body{
     <div class="sep"></div>
     <button id="timerBtn">定时</button>
   </div>
+  <div class="ver">v2312</div>
 </div>
 
 <div class="mask" id="mask"></div>
