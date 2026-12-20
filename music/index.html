@@ -205,55 +205,52 @@ try{playlists=JSON.parse(localStorage.getItem("tingge.playlists.v1")||"[]")}catc
 function savePlaylists(){try{localStorage.setItem("tingge.playlists.v1",JSON.stringify(playlists))}catch(e){}}
 let toastT=null;
 function toast(msg){const t=$("toast");t.textContent=msg;t.classList.add("show");clearTimeout(toastT);toastT=setTimeout(()=>t.classList.remove("show"),2200)}
-async function fetchJson(url,tries){
-  tries=tries||3;let err;
+async function fetchJson(url,tries,timeoutMs){
+  tries=tries||3;timeoutMs=timeoutMs||9000;let err;
   for(let i=0;i<tries;i++){
     try{
-      const c=new AbortController();const to=setTimeout(()=>c.abort(),14000);
+      const c=new AbortController();const to=setTimeout(()=>c.abort(),timeoutMs);
       const r=await fetch(url,{signal:c.signal});clearTimeout(to);
-      if(!r.ok)throw new Error(r.status);
+      if(!r.ok){const e=new Error(r.status);e.status=r.status;throw e}
       return await r.json();
-    }catch(e){err=e;await new Promise(s=>setTimeout(s,700*(i+1)))}
+    }catch(e){err=e;if(e.status===403||e.status===429)break;await new Promise(s=>setTimeout(s,400*(i+1)))}
   }
   throw err;
 }
+function httpsPic(u){return String(u||"").replace(/^http:\/\//,"https://")}
 function gd(params){return GD+"?"+new URLSearchParams(params).toString()}
+const searchCache=new Map();
 async function searchSongs(kw){
-  const out=[];const seen=new Set();
-  for(const source of ["joox","netease"]){
-    try{
-      const d=await fetchJson(gd({types:"search",source:source,name:kw,count:15}),2);
-      if(Array.isArray(d))for(const s of d){
-        const key=s.name+"|"+(s.artist||[]).join(",");
-        if(seen.has(key))continue;seen.add(key);
-        out.push({id:String(s.id),name:s.name,artist:(s.artist||[]).join(" / "),album:s.album||"",pic_id:s.pic_id||"",url_id:String(s.url_id||s.id),lyric_id:String(s.lyric_id||s.id),source:s.source||source});
-      }
-    }catch(e){}
-    if(out.length>=12)break;
-  }
-  if(!out.length){
-    try{
-      const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(kw),2);
-      const items=(d&&d.data&&d.data.items)||[];
-      for(const i of items){
-        if(i.url&&i.url.indexOf("jd-musicrep-ts")>=0)continue;
-        out.push({id:String(i.id),name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / "),album:"",pic_id:"",url_id:String(i.id),lyric_id:String(i.id),source:"netease",pic:i.picurl||"",directUrl:i.url||""});
-      }
-    }catch(e){}
-  }
-  return out;
+  if(searchCache.has(kw))return searchCache.get(kw);
+  const gdP=(async()=>{
+    const d=await fetchJson(gd({types:"search",source:"netease",name:kw,count:15}),1,7000);
+    if(!Array.isArray(d)||!d.length)throw new Error("empty");
+    return d.map(s=>({id:String(s.id),name:s.name,artist:(s.artist||[]).join(" / "),album:s.album||"",pic_id:s.pic_id||"",url_id:String(s.url_id||s.id),lyric_id:String(s.lyric_id||s.id),source:"netease"}));
+  })();
+  const oiP=(async()=>{
+    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(kw),1,9000);
+    const items=((d&&d.data&&d.data.items)||[]).filter(i=>!(i.url&&i.url.indexOf("jd-musicrep-ts")>=0));
+    if(!items.length)throw new Error("empty");
+    return items.map(i=>({id:String(i.id),name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / "),album:"",pic_id:"",url_id:String(i.id),lyric_id:String(i.id),source:"netease",pic:httpsPic(i.picurl||""),directUrl:i.url||""}));
+  })();
+  // 谁先回来用谁；oiapi 先到时多等 0.8 秒给 GD（原唱命中更准），不串行干等
+  const first=await Promise.any([gdP.then(v=>({v,gd:true})),oiP.then(v=>({v,gd:false}))]).catch(()=>null);
+  if(!first)return[];
+  if(first.gd){searchCache.set(kw,first.v);return first.v}
+  const gdSoon=await Promise.race([gdP.catch(()=>null),new Promise(r=>setTimeout(()=>r(null),800))]);
+  const out=gdSoon&&gdSoon.length?gdSoon:first.v;searchCache.set(kw,out);return out;
 }
 async function songUrl(song){
-  if(song.directUrl)return song.directUrl;
+  if(song.directUrl)return httpsPic(song.directUrl);
   try{
-    const d=await fetchJson(gd({types:"url",source:song.source,id:song.url_id,br:320}),3);
-    if(d&&d.url)return d.url;
+    const d=await fetchJson(gd({types:"url",source:song.source,id:song.url_id,br:320}),2,9000);
+    if(d&&d.url)return httpsPic(d.url);
   }catch(e){}
   // 兜底 128K
   const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+song.artist),2);
   const items=(d&&d.data&&d.data.items)||[];
   const hit=items.find(i=>i.url&&i.url.indexOf("jd-musicrep-ts")<0)||items[0];
-  if(hit&&hit.url)return hit.url;
+  if(hit&&hit.url)return httpsPic(hit.url);
   throw new Error("no url");
 }
 async function songLyric(song){
@@ -276,19 +273,29 @@ async function songLyric(song){
   return [];
 }
 async function songPic(song){
-  if(song.pic)return song.pic;
-  if(!song.pic_id)return "";
+  if(song.pic){song.pic=httpsPic(song.pic);return song.pic}
+  if(song.source==="netease"&&/^\d+$/.test(song.id)){
+    song.pic="https://api.injahow.cn/meting/?server=netease&type=pic&id="+song.id;
+    return song.pic;
+  }
+  if(song.pic_id){
+    try{
+      const d=await fetchJson(gd({types:"pic",source:song.source,id:song.pic_id,size:500}),1,6000);
+      if(d&&d.url){song.pic=httpsPic(d.url);return song.pic}
+    }catch(e){}
+  }
   try{
-    const d=await fetchJson(gd({types:"pic",source:song.source,id:song.pic_id,size:500}),2);
-    if(d&&d.url){song.pic=d.url;return d.url}
-  }catch(e){}
-  try{
-    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+song.artist),1);
-    const items=(d&&d.data&&d.data.items)||[];
-    const hit=items.find(i=>i.picurl);
-    if(hit){song.pic=hit.picurl;return hit.picurl}
+    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+song.artist),1,8000);
+    const hit=((d&&d.data&&d.data.items)||[]).find(i=>i.picurl);
+    if(hit){song.pic=httpsPic(hit.picurl);return song.pic}
   }catch(e){}
   return "";
+}
+function setCover(song,pic){
+  if(!pic||queue[idx]!==song)return;
+  const img=$("coverImg");
+  img.onerror=()=>{img.onerror=null;$("vinylLabel").classList.remove("has-pic");img.removeAttribute("src")};
+  img.src=httpsPic(pic);$("vinylLabel").classList.add("has-pic");
 }
 function parseLrc(text){
   const out=[];
@@ -321,7 +328,8 @@ async function loadSong(i,autoplay){
   $("artist").textContent=song.artist||"";
   $("labelText").textContent=song.name.slice(0,6);
   $("vinylLabel").classList.remove("has-pic");$("coverImg").removeAttribute("src");
-  if(song.pic){$("coverImg").src=song.pic;$("vinylLabel").classList.add("has-pic")}
+  if(song.pic)setCover(song,song.pic);
+  songPic(song).then(pic=>setCover(song,pic));
   lyrics=[];lrcIdx=-2;showLyrics(-1);
   $("fill").style.width="0";$("knob").style.left="0";
   $("tCur").textContent="0:00";$("tLeft").textContent="-0:00";
@@ -339,7 +347,7 @@ async function loadSong(i,autoplay){
   loading=false;
   songLyric(song).then(l=>{if(queue[idx]===song){lyrics=l;lrcIdx=-2;showLyrics(-1)}});
   songPic(song).then(pic=>{
-    if(pic&&queue[idx]===song){$("coverImg").src=pic;$("vinylLabel").classList.add("has-pic")}
+    setCover(song,pic);
     if(pic&&"mediaSession"in navigator&&queue[idx]===song){
       navigator.mediaSession.metadata=new MediaMetadata({title:song.name,artist:song.artist,album:song.album||"",artwork:[{src:pic,sizes:"500x500",type:"image/jpeg"}]});
     }
@@ -439,28 +447,31 @@ function dayPart(){
   return{label:"睡前慢歌",mood:"睡前，安静舒缓，助眠慢歌",seeds:["邓丽君","蔡琴","林忆莲","王菲","齐豫","童丽","姚贝娜","周深"]};
 }
 function normName(s){return String(s||"").replace(/[\s《》〈〉()（）\-_·.。!！?？'"]/g,"").toLowerCase()}
-async function resolvePicks(picks){
+async function resolvePicks(picks,onSong){
   const out=[],usedArtist=new Set(),usedSong=new Set();
-  for(const p of picks){
-    if(out.length>=12)break;
-    const aKey=normName(p.artist);
-    if(!p.name||usedArtist.has(aKey))continue;
-    try{
-      const found=await searchSongs(p.name+" "+(p.artist||""));
-      const hit=found.find(s=>normName(s.name)===normName(p.name))||
-                found.find(s=>normName(s.name).indexOf(normName(p.name))>=0)||found[0];
-      if(!hit)continue;
-      const sKey=normName(hit.name)+"|"+normName(hit.artist);
-      const hArtist=normName(String(hit.artist).split("/")[0]);
-      if(usedSong.has(sKey)||usedArtist.has(hArtist))continue;
-      usedSong.add(sKey);usedArtist.add(aKey);usedArtist.add(hArtist);
-      out.push(hit);
-    }catch(e){}
+  const list=picks.filter(p=>p.name&&!usedArtist.has(normName(p.artist))).slice(0,10);
+  let cur=0;
+  async function worker(){
+    while(cur<list.length&&out.length<12){
+      const p=list[cur++];
+      try{
+        const found=await searchSongs(p.name+" "+(p.artist||""));
+        const hit=found.find(s=>normName(s.name)===normName(p.name))||
+                  found.find(s=>normName(s.name).indexOf(normName(p.name))>=0)||found[0];
+        if(!hit)continue;
+        const sKey=normName(hit.name)+"|"+normName(hit.artist);
+        const hArtist=normName(String(hit.artist).split("/")[0]);
+        if(usedSong.has(sKey)||usedArtist.has(hArtist)||out.length>=12)continue;
+        usedSong.add(sKey);usedArtist.add(normName(p.artist));usedArtist.add(hArtist);
+        out.push(hit);if(onSong)onSong(hit,out);
+      }catch(e){}
+    }
   }
+  await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
   return out;
 }
 async function zhipuPicks(part,taste){
-  const c=new AbortController();const to=setTimeout(()=>c.abort(),20000);
+  const c=new AbortController();const to=setTimeout(()=>c.abort(),28000);
   try{
     const r=await fetch(AI_PROXY,{
       method:"POST",signal:c.signal,
@@ -477,62 +488,86 @@ async function zhipuPicks(part,taste){
     return d.songs;
   }finally{clearTimeout(to)}
 }
-async function rulePicks(part,taste){
-  // 规则兜底：爱好歌手 + 时段歌手，一人搜一首
-  const seeds=[];
-  const seen=new Set();
+async function rulePicks(part,taste,onSong){
+  const seeds=[],seen=new Set();
   taste.artists.concat(part.seeds).forEach(a=>{if(a&&!seen.has(a)){seen.add(a);seeds.push(a)}});
   const shuffled=seeds.slice(0,6).concat(seeds.slice(6).sort(()=>Math.random()-.5));
-  const picks=shuffled.slice(0,14).map(a=>({name:"",artist:a,seedOnly:true}));
+  const list=shuffled.slice(0,6);
   const out=[],usedArtist=new Set(),usedSong=new Set();
-  for(const p of picks){
-    if(out.length>=12)break;
-    try{
-      const found=await searchSongs(p.artist);
-      const hit=found.find(s=>{
-        const sKey=normName(s.name)+"|"+normName(s.artist);
-        return !usedSong.has(sKey)&&!usedArtist.has(normName(String(s.artist).split("/")[0]));
-      });
-      if(!hit)continue;
-      usedSong.add(normName(hit.name)+"|"+normName(hit.artist));
-      usedArtist.add(normName(String(hit.artist).split("/")[0]));
-      out.push(hit);
-    }catch(e){}
+  let cur=0;
+  async function worker(){
+    while(cur<list.length&&out.length<12){
+      const artist=list[cur++];
+      try{
+        const found=await searchSongs(artist);
+        const hit=found.find(s=>{
+          const sKey=normName(s.name)+"|"+normName(s.artist);
+          return !usedSong.has(sKey)&&!usedArtist.has(normName(String(s.artist).split("/")[0]));
+        });
+        if(!hit)continue;
+        usedSong.add(normName(hit.name)+"|"+normName(hit.artist));
+        usedArtist.add(normName(String(hit.artist).split("/")[0]));
+        out.push(hit);if(onSong)onSong(hit,out);
+      }catch(e){}
+    }
   }
+  await Promise.all([worker(),worker(),worker(),worker(),worker(),worker()]);
   return out;
 }
-let aiBusy=false;
+let aiBusy=false,aiGen=0;
 async function aiRecommend(){
   if(aiBusy)return;aiBusy=true;
+  const gen=++aiGen;
   const part=dayPart();
   $("aiText").textContent="AI 推荐 · "+part.label+" · 搜歌";
-  toast("智谱正在选歌…");
+  toast("正在选歌…");
   const taste=tasteProfile();
-  try{
-    let songs=[],viaZhipu=false;
-    try{
-      const picks=await zhipuPicks(part,taste);
-      songs=await resolvePicks(picks);
-      viaZhipu=songs.length>=5;
-    }catch(e){songs=[]}
-    if(songs.length<5){
-      const extra=await rulePicks(part,taste);
-      const have=new Set(songs.map(s=>normName(s.name)+"|"+normName(s.artist)));
-      const haveArtist=new Set(songs.map(s=>normName(String(s.artist).split("/")[0])));
-      extra.forEach(s=>{
-        if(!have.has(normName(s.name)+"|"+normName(s.artist))&&
-           !haveArtist.has(normName(String(s.artist).split("/")[0])))songs.push(s);
-      });
+  let shown=false,zhipuApplied=false,settled=0;
+  const ruleSongs=[];
+  const watchdog=setTimeout(()=>{
+    if(gen===aiGen&&!shown&&!queue.length){
+      $("title").textContent="选歌有点慢";
+      $("artist").textContent="再等几秒，或点上面搜歌";
     }
-    if(!songs.length)throw new Error("empty");
-    queue=songs.slice(0,12);
-    await loadSong(0,false);
-    toast(viaZhipu?"智谱选好了，点播放":"选好了，点播放");
-  }catch(e){
-    toast("选歌失败，点上面再试");
-    $("title").textContent="没选到歌";
-    $("artist").textContent="点 AI 推荐再试一次";
-  }finally{aiBusy=false}
+  },15000);
+  const done=()=>{
+    if(++settled<2||gen!==aiGen)return;
+    clearTimeout(watchdog);aiBusy=false;
+    if(!shown&&!queue.length){
+      $("title").textContent="没选到歌";
+      $("artist").textContent="点上面放大镜搜歌试试";
+      toast("选歌失败，搜歌试试");
+    }
+  };
+  // 先快速出一首（并行搜），不干等智谱
+  rulePicks(part,taste,(song)=>{
+    if(gen!==aiGen||zhipuApplied)return;
+    ruleSongs.push(song);
+    if(!shown){
+      shown=true;queue=ruleSongs;
+      loadSong(0,false);
+      toast("先给你一首，智谱还在挑…");
+    }else if(queue===ruleSongs)renderList();
+  }).then(()=>{if(gen===aiGen&&shown&&!zhipuApplied&&queue===ruleSongs)renderList()})
+    .catch(()=>{}).finally(done);
+  // 智谱挑好后换上（正在播就不打断，排到后面）
+  (async()=>{
+    const picks=await zhipuPicks(part,taste);
+    if(gen!==aiGen)return;
+    const songs=await resolvePicks(picks);
+    if(gen!==aiGen||songs.length<3)return;
+    zhipuApplied=true;
+    const curSong=queue[idx];
+    if(playing||audio.currentTime>2){
+      queue=[curSong].concat(songs.filter(s=>s!==curSong&&normName(s.name)!==normName(curSong.name)));
+      idx=0;renderList();
+      toast("智谱选好了，排在后面");
+    }else{
+      queue=songs;shown=true;
+      await loadSong(0,false);
+      toast("智谱选好了，点播放");
+    }
+  })().catch(()=>{if(gen===aiGen&&shown&&!zhipuApplied)toast("选好了，点播放")}).finally(done);
 }
 $("aiPill").onclick=()=>{renderList();openSheet("listSheet");setTimeout(()=>$("searchInput").focus(),350)};
 // Sheets
