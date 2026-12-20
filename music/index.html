@@ -11,10 +11,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261220-2312-cleanlayout">
-<!-- tingge-version:20261220-2312-cleanlayout -->
+<meta name="app-version" content="20261220-2325-playfix">
+<!-- tingge-version:20261220-2325-playfix -->
 <script>
-(function(){var V="20261220-2312-cleanlayout";
+(function(){var V="20261220-2325-playfix";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -197,7 +197,7 @@ body{
     <div class="sep"></div>
     <button id="timerBtn">定时</button>
   </div>
-  <div class="ver">v2312</div>
+  <div class="ver">v2325</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -281,35 +281,73 @@ async function searchSongs(kw){
   const gdSoon=await Promise.race([gdP.catch(()=>null),new Promise(r=>setTimeout(()=>r(null),800))]);
   const out=gdSoon&&gdSoon.length?gdSoon:first.v;searchCache.set(kw,out);return out;
 }
-async function songUrl(song){
-  if(song.directUrl)return httpsPic(song.directUrl);
-  try{
-    const d=await fetchJson(gd({types:"url",source:song.source,id:song.url_id,br:320}),2,9000);
-    if(d&&d.url)return httpsPic(d.url);
-  }catch(e){}
-  // 兜底 128K
-  const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+song.artist),2);
-  const items=(d&&d.data&&d.data.items)||[];
-  const hit=items.find(i=>i.url&&i.url.indexOf("jd-musicrep-ts")<0)||items[0];
-  if(hit&&hit.url)return httpsPic(hit.url);
-  throw new Error("no url");
+async function gdUrl(song,br){
+  const d=await fetchJson(gd({types:"url",source:song.source||"netease",id:song.url_id||song.id,br:br}),1,4000);
+  if(d&&d.url)return httpsPic(d.url);
+  throw new Error("gd empty");
+}
+async function refreshSongIds(song){
+  const found=await searchSongs(song.name+" "+(song.artist||""));
+  const hit=found.find(x=>normName(x.name)===normName(song.name)&&normName(x.artist)===normName(song.artist))||
+            found.find(x=>normName(x.name)===normName(song.name))||found[0];
+  if(!hit)throw new Error("refresh empty");
+  const changed=String(hit.id)!==String(song.id);
+  song.id=hit.id;song.url_id=hit.url_id;song.lyric_id=hit.lyric_id;
+  if(hit.pic_id)song.pic_id=hit.pic_id;
+  if(hit.directUrl)song.directUrl=hit.directUrl;
+  return changed;
+}
+// 候选播放链（懒执行）：GD320 -> GD128 -> 刷新id再GD -> injahow直链 -> oiapi -> 旧directUrl
+// oiapi 直链常是缓存旧链会403，只作最后兜底；injahow 至少能出声（版权歌30秒试听）
+function urlCandidates(song){
+  const list=[];
+  const push=(label,fn)=>list.push({label:label,fn:fn});
+  if(song.url_id||song.id)push("gd320",()=>gdUrl(song,320));
+  push("injahow",async()=>{
+    try{await refreshSongIds(song)}catch(e){}
+    if(!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
+    return "https://api.injahow.cn/meting/?server=netease&type=url&id="+song.id;
+  });
+  if(song.url_id||song.id)push("gd128",()=>gdUrl(song,128));
+  push("oiapi",async()=>{
+    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+(song.artist||"")),1,9000);
+    const items=((d&&d.data&&d.data.items)||[]).filter(i=>i.url);
+    const hit=items.find(i=>String(i.id)===String(song.id)&&i.url.indexOf("jd-musicrep-ts")<0)||
+              items.find(i=>normName(i.name)===normName(song.name)&&i.url.indexOf("jd-musicrep-ts")<0)||
+              items.find(i=>i.url.indexOf("jd-musicrep-ts")<0)||items[0];
+    if(hit&&hit.url)return httpsPic(hit.url);
+    throw new Error("oiapi empty");
+  });
+  if(song.directUrl)push("direct",async()=>httpsPic(song.directUrl));
+  return list;
 }
 async function songLyric(song){
+  const tries=[];
+  const gdTry=(async()=>{
+    const d=await fetchJson(gd({types:"lyric",source:song.source||"netease",id:song.lyric_id||song.id}),1,8000);
+    const l=d&&d.lyric?parseLrc(d.lyric):[];
+    if(!l.length)throw new Error("gd lyric empty");
+    return l;
+  })();
+  const injTry=(async()=>{
+    if(!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
+    const r=await fetch("https://api.injahow.cn/meting/?server=netease&type=lrc&id="+song.id);
+    if(!r.ok)throw new Error(r.status);
+    const l=parseLrc(await r.text());
+    if(!l.length)throw new Error("injahow lyric empty");
+    return l;
+  })();
+  tries.push(gdTry,injTry);
+  try{return await Promise.any(tries)}catch(e){}
+  // 两源都空：刷新id再试 injahow/GD
   try{
-    const d=await fetchJson(gd({types:"lyric",source:song.source,id:song.lyric_id}),2);
-    if(d&&d.lyric)return parseLrc(d.lyric);
+    await refreshSongIds(song);
+    const r=await fetch("https://api.injahow.cn/meting/?server=netease&type=lrc&id="+song.id);
+    if(r.ok){const l=parseLrc(await r.text());if(l.length)return l}
   }catch(e){}
   try{
-    let nid=/^\d+$/.test(song.id)?song.id:"";
-    if(!nid){
-      const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+song.artist),1);
-      const items=(d&&d.data&&d.data.items)||[];
-      if(items[0])nid=items[0].id;
-    }
-    if(nid){
-      const r=await fetch("https://api.injahow.cn/meting/?server=netease&type=lrc&id="+nid);
-      if(r.ok)return parseLrc(await r.text());
-    }
+    const d=await fetchJson(gd({types:"lyric",source:song.source||"netease",id:song.lyric_id||song.id}),1,8000);
+    if(d&&d.lyric)return parseLrc(d.lyric);
   }catch(e){}
   return [];
 }
@@ -377,7 +415,7 @@ function parseLrc(text){
     if(!m)continue;
     const t=parseInt(m[1])*60+parseFloat(m[2]);
     const txt=m[3].trim();
-    if(txt&&!/^(作詞|作词|作曲|編曲|编曲|詞曲|词曲|詞|词|曲|製作人|制作人|監製|监制|混音|錄音|录音|和聲|和声|吉他|貝斯|贝斯|母帶|母带|出品|發行|发行|OP|SP|Lyricist|Composer|Arranger|Producer)\s*[:：]/i.test(txt))out.push({t:t,txt:txt});
+    if(txt&&!/^(作詞|作词|作曲|編曲|编曲|詞曲|词曲|製作人|制作人|製作|制作|監製|监制|演奏|和聲|和声|管弦樂團|管弦乐团|管樂|管乐|弦樂|弦乐|錄音|录音|混音|母帶|母带|吉他|貝斯|贝斯|鼓|鍵盤|键盘|合唱|配唱|出品|發行|发行|OP|SP|Lyricist|Composer|Arranger|Producer)[^:：]{0,14}[:：]/i.test(txt))out.push({t:t,txt:txt});
   }
   out.sort((a,b)=>a.t-b.t);
   return out;
@@ -396,9 +434,59 @@ function showLyrics(i){
   $("lCur").textContent=i>=0&&lyrics[i]?lyrics[i].txt:(lyrics.length?"♪":"暂无歌词");
   $("lNext").textContent=lyrics[i+1]?lyrics[i+1].txt:"";
 }
-async function loadSong(i,autoplay){
+window.__playlog=[];let loadGen=0,wantPlay=false,srcBad=false,pendingCands=null,curSongRef=null;
+function attemptUrl(url,autoplay){
+  return new Promise(resolve=>{
+    let done=false;
+    const fin=v=>{if(!done){done=true;cleanup();resolve(v)}};
+    const onErr=()=>fin("error");
+    const onPlaying=()=>fin("ok");
+    const onCan=()=>{if(!autoplay)fin("ok")};
+    const to=setTimeout(()=>fin(autoplay?"timeout":"ok"),autoplay?10000:6000);
+    function cleanup(){
+      clearTimeout(to);
+      audio.removeEventListener("error",onErr);
+      audio.removeEventListener("playing",onPlaying);
+      audio.removeEventListener("canplay",onCan);
+    }
+    audio.addEventListener("error",onErr);
+    audio.addEventListener("playing",onPlaying);
+    audio.addEventListener("canplay",onCan);
+    audio.src=url;srcBad=false;
+    try{audio.load()}catch(e){}
+    if(autoplay){
+      const pr=audio.play();
+      if(pr&&pr.catch)pr.catch(e=>{
+        if(e&&e.name==="NotAllowedError")fin("notallowed");
+        // 其他拒绝（AbortError等）等 error/playing 事件或超时判定
+      });
+    }
+  });
+}
+async function tryCandidates(song,cands,autoplay,gen){
+  for(let k=0;k<cands.length;k++){
+    if(gen!==loadGen)return "stale";
+    let url="";
+    try{url=await cands[k].fn();window.__playlog.push(cands[k].label+" url "+String(url).slice(0,70))}catch(e){window.__playlog.push(cands[k].label+" fetchfail "+e.message);continue}
+    if(gen!==loadGen)return "stale";
+    if(!url)continue;
+    pendingCands=cands.slice(k+1);
+    const r=await attemptUrl(url,autoplay);window.__playlog.push(cands[k].label+" attempt="+r+" ready="+audio.readyState+" err="+(audio.error&&audio.error.code));
+    if(gen!==loadGen)return "stale";
+    if(r==="ok"){pendingCands=cands.slice(k+1);return "ok"}
+    if(r==="notallowed"){toast("点播放");return "notallowed"}
+    srcBad=true;
+    // error/timeout：换下一个源
+  }
+  pendingCands=null;
+  return "fail";
+}
+async function loadSong(i,autoplay,skip){
   if(i<0||i>=queue.length)return;
-  idx=i;const song=queue[i];loading=true;
+  skip=skip||0;
+  const gen=++loadGen;
+  idx=i;const song=queue[i];curSongRef=song;loading=true;
+  wantPlay=!!autoplay;
   updateHeart();
   $("title").textContent=simp(song.name);
   $("artist").textContent=simp(song.artist||"");
@@ -408,30 +496,32 @@ async function loadSong(i,autoplay){
   lyrics=[];lrcIdx=-2;showLyrics(-1);
   $("fill").style.width="0";$("knob").style.left="0";
   $("tCur").textContent="0:00";$("tLeft").textContent="-0:00";
-  try{
-    const url=await songUrl(song);
-    if(queue[idx]!==song)return;
-    audio.src=url;
-    if(autoplay)await audio.play();
-  }catch(e){
-    toast("这首播不了，跳下一首");
-    loading=false;
-    if(queue.length>1)setTimeout(()=>loadSong((idx+1)%queue.length,autoplay),600);
-    return;
-  }
-  loading=false;
-  songLyric(song).then(l=>{if(queue[idx]===song){lyrics=l;lrcIdx=-2;showLyrics(-1)}});
-  songPic(song).then(pic=>{
-    if(pic&&"mediaSession"in navigator&&queue[idx]===song){
-      navigator.mediaSession.metadata=new MediaMetadata({title:song.name,artist:song.artist,album:song.album||"",artwork:[{src:pic,sizes:"500x500",type:"image/jpeg"}]});
-    }
-  });
+  // 歌词与播放并行拉，播放失败也不耽误歌词
+  songLyric(song).then(l=>{if(gen===loadGen&&queue[idx]===song){lyrics=l;lrcIdx=-2;showLyrics(-1)}}).catch(()=>{});
   if("mediaSession"in navigator){
     navigator.mediaSession.metadata=new MediaMetadata({title:song.name,artist:song.artist,album:song.album||""});
   }
+  songPic(song).then(pic=>{
+    if(pic&&"mediaSession"in navigator&&gen===loadGen&&queue[idx]===song){
+      navigator.mediaSession.metadata=new MediaMetadata({title:song.name,artist:song.artist,album:song.album||"",artwork:[{src:pic,sizes:"500x500",type:"image/jpeg"}]});
+    }
+  }).catch(()=>{});
   renderList();
+  const r=await tryCandidates(song,urlCandidates(song),autoplay,gen);
+  if(gen!==loadGen)return;
+  loading=false;
+  if(r==="ok"||r==="notallowed")return;
+  // 全源失败：自动下一首（限连跳，防死循环）
+  const maxSkip=Math.min(queue.length-1,4);
+  if(skip<maxSkip){
+    toast("这首播不了，自动下一首");
+    loadSong((idx+1)%queue.length,autoplay,skip+1);
+  }else{
+    wantPlay=false;playing=false;setPlayIcon();
+    toast("播放失败，点下一首试试");
+  }
 }
-audio.addEventListener("play",()=>{playing=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx])});
+audio.addEventListener("play",()=>{playing=true;wantPlay=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx])});
 audio.addEventListener("pause",()=>{playing=false;setPlayIcon()});
 audio.addEventListener("timeupdate",()=>{
   const d=audio.duration||0,c=audio.currentTime||0;
@@ -452,12 +542,45 @@ audio.addEventListener("ended",()=>{
   if(timerMode==="song"){clearTimer();toast("定时到，已停");return}
   if(queue.length)loadSong((idx+1)%queue.length,true);
 });
-audio.addEventListener("error",()=>{if(audio.src&&!loading)toast("播放出错，点下一首试试")});
+audio.addEventListener("error",()=>{
+  if(loading||!audio.src)return;
+  srcBad=true;
+  // 播放中途出错：有备用源先换源，没有就自动下一首，不卡死
+  if(wantPlay&&queue[idx]){
+    const song=queue[idx],gen=++loadGen;loading=true;
+    const cands=(pendingCands&&pendingCands.length)?pendingCands:urlCandidates(song);
+    tryCandidates(song,cands,true,gen).then(r=>{
+      if(gen!==loadGen)return;loading=false;
+      if(r==="fail"&&queue.length>1){toast("播放出错，自动下一首");loadSong((idx+1)%queue.length,true,1)}
+    });
+  }
+});
+// 卡住看门狗：想播但进度12秒不动且没缓冲够，换源/跳歌
+let lastT=-1,lastMove=Date.now();
+setInterval(()=>{
+  if(!wantPlay||audio.paused||loading){lastT=audio.currentTime;lastMove=Date.now();return}
+  if(Math.abs(audio.currentTime-lastT)>0.2){lastT=audio.currentTime;lastMove=Date.now();return}
+  if(Date.now()-lastMove>12000&&audio.readyState<3&&queue[idx]){
+    lastMove=Date.now();
+    const song=queue[idx],gen=++loadGen;loading=true;
+    const cands=(pendingCands&&pendingCands.length)?pendingCands:urlCandidates(song);
+    tryCandidates(song,cands,true,gen).then(r=>{
+      if(gen!==loadGen)return;loading=false;
+      if(r==="fail"&&queue.length>1)loadSong((idx+1)%queue.length,true,1);
+    });
+  }
+},3000);
 $("playBtn").onclick=async()=>{
   if(!queue.length){toast("还在选歌，稍等");return}
-  if(!audio.src){loadSong(idx<0?0:idx,true);return}
-  if(audio.paused){try{await audio.play()}catch(e){loadSong(idx,true)}}
-  else audio.pause();
+  if(audio.paused){
+    wantPlay=true;
+    if(!audio.src||srcBad||audio.error){loadSong(idx<0?0:idx,true);return}
+    try{await audio.play()}
+    catch(e){
+      if(e&&e.name==="NotAllowedError")toast("再点一下播放");
+      else loadSong(idx<0?0:idx,true);
+    }
+  }else{wantPlay=false;audio.pause()}
 };
 function noteSkip(){
   const song=queue[idx];if(!song)return;
@@ -639,7 +762,7 @@ async function aiRecommend(){
     }
   };
   // 先快速出一首（并行搜），不干等智谱
-  rulePicks(part,taste,(song)=>{
+  (cached.length?Promise.resolve([]):rulePicks(part,taste,(song)=>{
     if(gen!==aiGen||zhipuApplied)return;
     ruleSongs.push(song);
     if(!shown){
@@ -647,7 +770,7 @@ async function aiRecommend(){
       loadSong(0,false);
       toast("先给你一首，智谱还在挑…");
     }else if(queue===ruleSongs)renderList();
-  }).then(()=>{if(gen===aiGen&&shown&&!zhipuApplied&&queue===ruleSongs)renderList()})
+  })).then(()=>{if(gen===aiGen&&shown&&!zhipuApplied&&queue===ruleSongs)renderList()})
     .catch(()=>{}).finally(done);
   // 智谱挑好后换上（正在播就不打断，排到后面）
   (async()=>{
