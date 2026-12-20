@@ -11,10 +11,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261220-2325-playfix">
-<!-- tingge-version:20261220-2325-playfix -->
+<meta name="app-version" content="20261220-2356-refill">
+<!-- tingge-version:20261220-2356-refill -->
 <script>
-(function(){var V="20261220-2325-playfix";
+(function(){var V="20261220-2356-refill";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -147,7 +147,8 @@ body{
 .row .thumb{width:46px;height:46px;border-radius:9px;flex:none;position:relative;overflow:hidden;background:linear-gradient(140deg,#ffd9e2,#d9dcf7);display:flex;align-items:center;justify-content:center;color:#fa2d48;font-size:20px}
 .row .thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:none}
 .row .thumb.has-pic img{display:block}
-.row .meta{flex:1;min-width:0}
+.row .meta{flex:1;min-width:0;text-align:left}
+.row .name,.row .sub{text-align:left}
 .row .name{font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .row .sub{font-size:13px;color:#8a8a8e;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
 .row.cur .name{color:#fa2d48;font-weight:600}
@@ -197,7 +198,7 @@ body{
     <div class="sep"></div>
     <button id="timerBtn">定时</button>
   </div>
-  <div class="ver">v2325</div>
+  <div class="ver">v2356</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -507,6 +508,7 @@ async function loadSong(i,autoplay,skip){
     }
   }).catch(()=>{});
   renderList();
+  maybeRefill(false);
   const r=await tryCandidates(song,urlCandidates(song),autoplay,gen);
   if(gen!==loadGen)return;
   loading=false;
@@ -540,7 +542,7 @@ audio.addEventListener("timeupdate",()=>{
 audio.addEventListener("ended",()=>{
   if(queue[idx])fmBump(queue[idx],3);
   if(timerMode==="song"){clearTimer();toast("定时到，已停");return}
-  if(queue.length)loadSong((idx+1)%queue.length,true);
+  advanceQueue(true);
 });
 audio.addEventListener("error",()=>{
   if(loading||!audio.src)return;
@@ -558,6 +560,7 @@ audio.addEventListener("error",()=>{
 // 卡住看门狗：想播但进度12秒不动且没缓冲够，换源/跳歌
 let lastT=-1,lastMove=Date.now();
 setInterval(()=>{
+  maybeRefill(false);
   if(!wantPlay||audio.paused||loading){lastT=audio.currentTime;lastMove=Date.now();return}
   if(Math.abs(audio.currentTime-lastT)>0.2){lastT=audio.currentTime;lastMove=Date.now();return}
   if(Date.now()-lastMove>12000&&audio.readyState<3&&queue[idx]){
@@ -588,7 +591,7 @@ function noteSkip(){
   if(c>5&&(!d||c/d<0.5))fmBump(song,-2);
   else if(d&&c/d>=0.8)fmBump(song,2);
 }
-$("nextBtn").onclick=()=>{if(queue.length){noteSkip();loadSong((idx+1)%queue.length,true)}};
+$("nextBtn").onclick=()=>{if(queue.length){noteSkip();advanceQueue(true)}};
 $("prevBtn").onclick=()=>{if(queue.length){noteSkip();loadSong((idx-1+queue.length)%queue.length,true)}};
 if("mediaSession"in navigator){
   navigator.mediaSession.setActionHandler("play",()=>audio.play());
@@ -664,8 +667,9 @@ function dayPart(){
   return{label:"睡前慢歌",mood:"睡前，安静舒缓，助眠慢歌",seeds:["周深","林忆莲","王菲","梁静茹","孙燕姿","姚贝娜","童丽","蔡琴"]};
 }
 function normName(s){return String(s||"").replace(/[\s《》〈〉()（）\-_·.。!！?？'"]/g,"").toLowerCase()}
+function songKey(s){return normName(String(s.name||"").replace(/\s*[\(（][^)）]*[\)）]\s*/g,""))+"|"+normName(String(s.artist||"").split("/")[0])}
 async function resolvePicks(picks,onSong){
-  const out=[],usedArtist=new Set(),usedSong=new Set();
+  const out=[],usedArtist=new Set(),usedSong=new Set(queue.map(songKey));
   const list=picks.filter(p=>p.name&&!usedArtist.has(normName(p.artist))).slice(0,10);
   let cur=0;
   async function worker(){
@@ -676,7 +680,7 @@ async function resolvePicks(picks,onSong){
         const hit=found.find(s=>normName(s.name)===normName(p.name))||
                   found.find(s=>normName(s.name).indexOf(normName(p.name))>=0)||found[0];
         if(!hit)continue;
-        const sKey=normName(hit.name)+"|"+normName(hit.artist);
+        const sKey=songKey(hit);
         const hArtist=normName(String(hit.artist).split("/")[0]);
         if(usedSong.has(sKey)||usedArtist.has(hArtist)||out.length>=12)continue;
         usedSong.add(sKey);usedArtist.add(normName(p.artist));usedArtist.add(hArtist);
@@ -711,19 +715,17 @@ async function rulePicks(part,taste,onSong){
   taste.artists.concat(part.seeds,eraSeeds).forEach(a=>{if(a&&!seen.has(a)){seen.add(a);seeds.push(a)}});
   const head=seeds.slice(0,2),rest=seeds.slice(2).sort(()=>Math.random()-.5);
   const list=head.concat(rest).slice(0,8);
-  const out=[],usedArtist=new Set(),usedSong=new Set();
+  const out=[],usedArtist=new Set(),usedSong=new Set(queue.map(songKey));
   let cur=0;
   async function worker(){
     while(cur<list.length&&out.length<12){
       const artist=list[cur++];
       try{
         const found=await searchSongs(artist);
-        const hit=found.find(s=>{
-          const sKey=normName(s.name)+"|"+normName(s.artist);
-          return !usedSong.has(sKey)&&!usedArtist.has(normName(String(s.artist).split("/")[0]));
-        });
+        const cands=found.filter(s=>!usedSong.has(songKey(s))&&!usedArtist.has(normName(String(s.artist).split("/")[0])));
+        const hit=cands.find(s=>!/live|现场|演唱会/i.test(s.name))||cands[0];
         if(!hit)continue;
-        usedSong.add(normName(hit.name)+"|"+normName(hit.artist));
+        usedSong.add(songKey(hit));
         usedArtist.add(normName(String(hit.artist).split("/")[0]));
         out.push(hit);if(onSong)onSong(hit,out);
       }catch(e){}
@@ -790,6 +792,59 @@ async function aiRecommend(){
       toast("智谱选好了，点播放");
     }
   })().catch(()=>{if(gen===aiGen&&shown&&!zhipuApplied)toast("选好了，点播放")}).finally(done);
+}
+
+// 队列续播：还剩2首就提前选下一批续上，播完自动续新歌永不停
+let refillPromise=null,lastRefillFail=0;
+async function fetchRefillSongs(urgent){
+  const part=dayPart(),taste=tasteProfile();let songs=[];
+  const tryZhipu=async()=>resolvePicks(await zhipuPicks(part,taste));
+  const tryRule=async()=>rulePicks(part,taste);
+  // 平时智谱优先；已播到最后一首等着续时规则先上（快），智谱兜底
+  const order=urgent?[tryRule,tryZhipu]:[tryZhipu,tryRule];
+  for(const fn of order){
+    try{
+      const got=await fn();
+      const keys=new Set(queue.map(songKey));
+      (got||[]).forEach(s=>{
+        if(s&&s.name&&!keys.has(songKey(s))&&!songs.some(x=>songKey(x)===songKey(s)))songs.push(s);
+      });
+      if(songs.length>=3)break;
+    }catch(e){}
+  }
+  return songs;
+}
+function maybeRefill(urgent){
+  if(refillPromise)return refillPromise;
+  if(!queue.length||idx<0)return Promise.resolve(false);
+  if(queue.length-1-idx>2)return Promise.resolve(false);
+  if(!urgent&&aiBusy)return Promise.resolve(false);
+  if(!urgent&&Date.now()-lastRefillFail<60000)return Promise.resolve(false);
+  const startQueue=queue;
+  refillPromise=(async()=>{
+    try{
+      const fresh=await fetchRefillSongs(!!urgent);
+      if(queue!==startQueue)return false;
+      if(!fresh.length){lastRefillFail=Date.now();return false}
+      queue=queue.concat(fresh);
+      if(queue.length>36&&idx>10){const drop=idx-1;queue=queue.slice(drop);idx-=drop}
+      saveQueueCache();renderList();
+      toast("新歌续上了");
+      return true;
+    }catch(e){lastRefillFail=Date.now();return false}
+    finally{refillPromise=null}
+  })();
+  return refillPromise;
+}
+async function advanceQueue(autoplay){
+  if(!queue.length)return;
+  if(idx+1<queue.length){loadSong(idx+1,autoplay);return}
+  const from=queue[idx];
+  toast("正在续新歌…");
+  await maybeRefill(true);
+  if(queue[idx]!==from)return;
+  if(idx+1<queue.length){loadSong(idx+1,autoplay);return}
+  loadSong(0,autoplay);
 }
 $("aiPill").onclick=()=>{renderSearch();openSheet("searchSheet");setTimeout(()=>$("searchInput").focus(),350)};
 // Sheets
