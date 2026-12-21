@@ -12,10 +12,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261221-0060-searchproxy">
-<!-- tingge-version:20261221-0060-searchproxy -->
+<meta name="app-version" content="20261221-0070-songlib">
+<!-- tingge-version:20261221-0070-songlib -->
 <script>
-(function(){var V="20261221-0060-searchproxy";
+(function(){var V="20261221-0070-songlib";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -204,7 +204,7 @@ body{
     <div class="sep"></div>
     <button id="loopBtn" aria-label="单曲循环">单曲循环</button>
   </div>
-  <div class="ver">v0060</div>
+  <div class="ver">v0070</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -362,12 +362,13 @@ async function refreshSongIds(song){
 // 不吃过期缓存链/Referer/手势取链问题。直连只作中转挂掉时的兜底。
 const AUDIO_PROXY="https://8-229-105-110.sslip.io/music-ai-76e6c6/audio";
 function proxyUrl(song,br){
+  const meta="&n="+encodeURIComponent(song.name||"")+"&a="+encodeURIComponent(song.artist||"");
   if(song.source==="joox"){
     if(!song.id)throw new Error("no id");
-    return AUDIO_PROXY+"?src=joox&id="+encodeURIComponent(song.id)+"&br="+(br||192);
+    return AUDIO_PROXY+"?src=joox&id="+encodeURIComponent(song.id)+"&br="+(br||192)+meta;
   }
   if(!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
-  return AUDIO_PROXY+"?id="+encodeURIComponent(song.id)+"&br="+(br||192);
+  return AUDIO_PROXY+"?id="+encodeURIComponent(song.id)+"&br="+(br||192)+meta;
 }
 function urlCandidates(song){
   const list=[];
@@ -487,10 +488,11 @@ function showLyrics(i){
   $("lNext").textContent=lyrics[i+1]?lyrics[i+1].txt:"";
 }
 window.__playlog=[];let loadGen=0,wantPlay=false,srcBad=false,pendingCands=null,curSongRef=null;
-let diagLog=[],lastAttemptDetail="";
-function diagShow(){const d=$("diag");if(!d)return;d.textContent=diagLog.length?("自检："+diagLog.join("；")):"";d.classList.toggle("show",!!diagLog.length)}
+let diagLog=[],lastAttemptDetail="",diagVisible=false;
+function diagShow(){const d=$("diag");if(!d)return;const show=diagVisible&&diagLog.length;d.textContent=show?("自检："+diagLog.join("；")):"";d.classList.toggle("show",!!show)}
 function diagAdd(m){diagLog.push(m);if(diagLog.length>6)diagLog=diagLog.slice(-6);diagShow()}
-function diagClear(){diagLog=[];diagShow()}
+function diagReveal(){diagVisible=true;diagShow()}
+function diagClear(){diagLog=[];diagVisible=false;diagShow()}
 let loopOne=false;try{loopOne=localStorage.getItem("tingge.loopOne")==="1"}catch(e){}
 function paintLoop(){const b=$("loopBtn");if(b)b.classList.toggle("on",loopOne)}
 function prefetchSong(song){
@@ -598,11 +600,12 @@ async function loadSong(i,autoplay,skip){
   // 全源失败：自动下一首（限连跳，防死循环）
   const maxSkip=Math.min(queue.length-1,4);
   if(skip<maxSkip){
+    diagClear();
     toast("这首播不了，自动下一首");
     loadSong((idx+1)%queue.length,autoplay,skip+1);
   }else{
     wantPlay=false;playing=false;setPlayIcon();
-    diagAdd("全源失败 err="+(audio.error?audio.error.code:"-")+" ready="+audio.readyState+" net="+audio.networkState);toast("播放失败，看自检小字");
+    diagAdd("全源失败 err="+(audio.error?audio.error.code:"-")+" ready="+audio.readyState+" net="+audio.networkState);diagReveal();toast("播放失败，看自检小字");
   }
 }
 audio.addEventListener("play",()=>{playing=true;wantPlay=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx])});
@@ -644,7 +647,8 @@ audio.addEventListener("error",()=>{
     const cands=(pendingCands&&pendingCands.length)?pendingCands:urlCandidates(song);
     tryCandidates(song,cands,true,gen).then(r=>{
       if(gen!==loadGen)return;loading=false;
-      if(r==="fail"&&queue.length>1){toast("播放出错，自动下一首");loadSong((idx+1)%queue.length,true,1)}
+      if(r==="fail"&&queue.length>1){diagClear();toast("播放出错，自动下一首");loadSong((idx+1)%queue.length,true,1)}
+      else if(r==="fail"){diagReveal();toast("播放失败，看自检小字")}
     });
   }
 });
