@@ -12,10 +12,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261221-0080-bgnext">
-<!-- tingge-version:20261221-0080-bgnext -->
+<meta name="app-version" content="20261221-0090-stable">
+<!-- tingge-version:20261221-0090-stable -->
 <script>
-(function(){var V="20261221-0080-bgnext";
+(function(){var V="20261221-0090-stable";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -204,7 +204,7 @@ body{
     <div class="sep"></div>
     <button id="loopBtn" aria-label="单曲循环">单曲循环</button>
   </div>
-  <div class="ver">v0080</div>
+  <div class="ver">v0090</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -375,17 +375,13 @@ function urlCandidates(song){
   const list=[];
   const push=(label,fn)=>list.push({label:label,fn:fn});
   // 先按当前源播；失败再刷新匹配（优先 JOOX 原唱）换源
+  // v0090 候选链瘦身：直连GD/injahow在iPhone没声，只走自家中转，失败快换不干等
   push("proxy192",async()=>proxyUrl(song,192));
   push("proxy128",async()=>proxyUrl(song,128));
-  (song._alts||[]).forEach((alt,i)=>{
+  (song._alts||[]).slice(0,2).forEach((alt,i)=>{
     push("alt"+i+"-proxy192",async()=>proxyUrl(alt,192));
-    push("alt"+i+"-proxy128",async()=>proxyUrl(alt,128));
   });
-  push("gd128",()=>gdUrl(song,128));
   push("refresh-proxy",async()=>{await refreshSongIds(song);return proxyUrl(song,192)});
-  push("refresh-gd192",async()=>{return gdUrl(song,192)});
-  push("refresh-gd128",async()=>{return gdUrl(song,128)});
-  if(song.source!=="joox"&&/^\d+$/.test(String(song.id||"")))push("injahow",async()=>"https://api.injahow.cn/meting/?server=netease&type=url&id="+song.id);
   return list;
 }
 async function songLyric(song){
@@ -513,12 +509,10 @@ function preloadNextSong(){
       standby.muted=false;standby.volume=1;standby.preload="auto";
       standby.src=proxyUrl(next,192);
       standby.load();
-      // 同时暖中转缓存（入库），备用元素缓冲失败时切过去也不慢
-      fetch(proxyUrl(next,192),{headers:{Range:"bytes=0-1023"}}).then(r=>{try{r.body&&r.body.cancel()}catch(e){}}).catch(()=>{});
     }catch(e){if(gen===preloadGen)preloadedFor=null}
   })();
 }
-function prefetchNext(){preloadNextSong();maybeRefill(false)}
+function prefetchNext(){maybeRefill(false)} // v0090:下一首预载等剩60秒再做，不抢当前流带宽
 function clearPreload(){preloadGen++;preloadedFor=null;preloadedReady=false;try{standby.pause();standby.removeAttribute("src");standby.load()}catch(e){}}
 // 切到已预载的下一首：ended/锁屏下一首时同步 play，不走异步取链（iOS 后台异步 play 必被拦）
 function playPreloadedNext(){
@@ -544,7 +538,7 @@ function attemptUrl(url,autoplay){
     const onErr=()=>{lastAttemptDetail="err="+(audio.error?audio.error.code:"?")+" ready="+audio.readyState+" net="+audio.networkState;fin("error")};
     const onPlaying=()=>fin("ok");
     const onCan=()=>{if(!autoplay)fin("ok")};
-    const to=setTimeout(()=>{lastAttemptDetail="超时"+(autoplay?15:8)+"s ready="+audio.readyState+" net="+audio.networkState+" paused="+audio.paused;fin(autoplay?"timeout":"ok")},autoplay?15000:8000);
+    const to=setTimeout(()=>{lastAttemptDetail="超时"+(autoplay?12:10)+"s ready="+audio.readyState+" net="+audio.networkState+" paused="+audio.paused;fin("timeout")},autoplay?12000:10000);
     function cleanup(){
       clearTimeout(to);
       audio.removeEventListener("error",onErr);
@@ -567,6 +561,7 @@ function attemptUrl(url,autoplay){
   });
 }
 async function tryCandidates(song,cands,autoplay,gen){
+  if(!autoplay)cands=cands.slice(0,1); // 未点播放只预载首选链，不连环试源烧配额
   for(let k=0;k<cands.length;k++){
     if(gen!==loadGen)return "stale";
     let url="";
@@ -577,7 +572,7 @@ async function tryCandidates(song,cands,autoplay,gen){
     const r=await attemptUrl(url,autoplay);window.__playlog.push(cands[k].label+" attempt="+r+" ready="+audio.readyState+" err="+(audio.error&&audio.error.code));
     if(gen!==loadGen)return "stale";
     if(r==="ok"){diagClear();pendingCands=cands.slice(k+1);setTimeout(prefetchNext,800);return "ok"}
-    if(r==="notallowed"){diagAdd(cands[k].label+" "+lastAttemptDetail);toast("点播放");return "notallowed"}
+    if(r==="notallowed"){diagAdd(cands[k].label+" "+lastAttemptDetail);diagReveal();toast("点播放");return "notallowed"}
     diagAdd(cands[k].label+" "+r+" "+lastAttemptDetail);
     srcBad=true;
     // error/timeout：换下一个源
@@ -635,6 +630,7 @@ async function loadSong(i,autoplay,skip){
   if(gen!==loadGen)return;
   loading=false;
   if(r==="ok"||r==="notallowed")return;
+  if(!autoplay){srcBad=true;return} // 预载失败先记着，点播放时全候选链再试
   // 全源失败：自动下一首（限连跳，防死循环）
   const maxSkip=Math.min(queue.length-1,4);
   if(skip<maxSkip){
@@ -649,7 +645,7 @@ async function loadSong(i,autoplay,skip){
 function bindAudio(el){
 el.addEventListener("canplay",()=>markPreloadReady(el));
 el.addEventListener("canplaythrough",()=>markPreloadReady(el));
-el.addEventListener("play",()=>{if(el!==audio)return;playing=true;wantPlay=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx]);preloadNextSong()});
+el.addEventListener("play",()=>{if(el!==audio)return;playing=true;wantPlay=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx])});
 el.addEventListener("pause",()=>{if(el!==audio)return;if(!audio.ended)playing=false;setPlayIcon()});
 el.addEventListener("timeupdate",()=>{if(el!==audio)return;
   const d=audio.duration||0,c=audio.currentTime||0;
@@ -664,7 +660,7 @@ el.addEventListener("timeupdate",()=>{if(el!==audio)return;
     for(let k=0;k<lyrics.length;k++){if(lyrics[k].t<=c)i=k;else break}
     showLyrics(i);
   }
-  if(d>0&&d-c<45)preloadNextSong();
+  if(d>0&&d-c<60)preloadNextSong();
 });
 el.addEventListener("ended",()=>{
   if(el!==audio)return;
@@ -723,8 +719,11 @@ function primeAudio(){
       const p2=standby.play();if(p2&&p2.catch)p2.catch(()=>{});
       setTimeout(()=>{if(preloadedFor!==queue[idx+1])clearPreload()},400);
     }
-    if(!audio.src||srcBad||audio.error){
+    if(!audio.src||srcBad||audio.error||audio.src.indexOf("data:")===0){
       audio.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+      const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{});
+    }else if(audio.paused){
+      // 手势内同步 play 解锁当前元素（哪怕还在缓冲），否则异步取链后 play 被 iOS 拒=没声
       const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{});
     }
   }catch(e){}
@@ -734,11 +733,11 @@ $("playBtn").onclick=()=>{
   if(!queue.length){wantPlay=true;primeAudio();toast("选好歌自动播");return}
   if(audio.paused){
     wantPlay=true;primeAudio();
-    if(!audio.src||srcBad||audio.error||audio.src.indexOf("data:")===0){loadSong(idx<0?0:idx,true);return}
+    if(!audio.src||srcBad||audio.error||audio.readyState<2||audio.src.indexOf("data:")===0){loadSong(idx<0?0:idx,true);return}
     // 同步在手势里 play，不 await 后再播
     const pr=audio.play();
     if(pr&&pr.catch)pr.catch(e=>{
-      diagAdd("点播放被拒 "+(e&&e.name||e)+" ready="+audio.readyState+" net="+audio.networkState);if(e&&e.name==="NotAllowedError")toast("再点一下播放");
+      diagAdd("点播放被拒 "+(e&&e.name||e)+" ready="+audio.readyState+" net="+audio.networkState);diagReveal();if(e&&e.name==="NotAllowedError")toast("再点一下播放");
       else loadSong(idx<0?0:idx,true);
     });
   }else{wantPlay=false;audio.pause()}
