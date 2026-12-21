@@ -12,10 +12,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261221-0070-songlib">
-<!-- tingge-version:20261221-0070-songlib -->
+<meta name="app-version" content="20261221-0080-bgnext">
+<!-- tingge-version:20261221-0080-bgnext -->
 <script>
-(function(){var V="20261221-0070-songlib";
+(function(){var V="20261221-0080-bgnext";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -204,7 +204,7 @@ body{
     <div class="sep"></div>
     <button id="loopBtn" aria-label="单曲循环">单曲循环</button>
   </div>
-  <div class="ver">v0070</div>
+  <div class="ver">v0080</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -240,12 +240,13 @@ body{
 
 <div class="toast" id="toast"></div>
 <audio id="audio" preload="auto" playsinline webkit-playsinline></audio>
+<audio id="audio2" preload="auto" playsinline webkit-playsinline></audio>
 
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const audio=$("audio");
-audio.muted=false;audio.volume=1;audio.setAttribute("playsinline","");audio.setAttribute("webkit-playsinline","");
+let audio=$("audio"),standby=$("audio2");
+[audio,standby].forEach(el=>{el.muted=false;el.volume=1;el.setAttribute("playsinline","");el.setAttribute("webkit-playsinline","")});
 const GD="https://music-api.gdstudio.xyz/api.php";
 let queue=[],idx=-1,lyrics=[],lrcIdx=-1,playing=false,loading=false;
 let timerEnd=0,timerMode="",timerInt=null;
@@ -495,14 +496,47 @@ function diagReveal(){diagVisible=true;diagShow()}
 function diagClear(){diagLog=[];diagVisible=false;diagShow()}
 let loopOne=false;try{loopOne=localStorage.getItem("tingge.loopOne")==="1"}catch(e){}
 function paintLoop(){const b=$("loopBtn");if(b)b.classList.toggle("on",loopOne)}
-function prefetchSong(song){
-  if(!song||song._prefetched)return;song._prefetched=true;
-  try{
-    fetch(proxyUrl(song,192),{headers:{Range:"bytes=0-1023"}}).then(r=>{try{r.body&&r.body.cancel()}catch(e){}}).catch(()=>{song._prefetched=false});
-    (song._alts||[]).slice(0,2).forEach(alt=>{fetch(proxyUrl(alt,128),{headers:{Range:"bytes=0-511"}}).then(r=>{try{r.body&&r.body.cancel()}catch(e){}}).catch(()=>{})});
-  }catch(e){}
+let preloadedFor=null,preloadedReady=false,preloadGen=0;
+function markPreloadReady(el){if(el===standby&&preloadedFor&&standby.src&&standby.readyState>=3)preloadedReady=true}
+function preloadNextSong(){
+  const next=queue[idx+1];
+  if(!next){maybeRefill(false).then(()=>preloadNextSong()).catch(()=>{});return}
+  if(preloadedFor===next&&standby.src)return;
+  const gen=++preloadGen;preloadedFor=next;preloadedReady=false;
+  (async()=>{
+    try{
+      if(isBadVersion(next)||(next.source!=="joox"&&!next._jooxTried)){
+        next._jooxTried=true;
+        try{await refreshSongIds(next);saveQueueCache()}catch(e){}
+      }
+      if(gen!==preloadGen||preloadedFor!==next||queue[idx+1]!==next)return;
+      standby.muted=false;standby.volume=1;standby.preload="auto";
+      standby.src=proxyUrl(next,192);
+      standby.load();
+      // 同时暖中转缓存（入库），备用元素缓冲失败时切过去也不慢
+      fetch(proxyUrl(next,192),{headers:{Range:"bytes=0-1023"}}).then(r=>{try{r.body&&r.body.cancel()}catch(e){}}).catch(()=>{});
+    }catch(e){if(gen===preloadGen)preloadedFor=null}
+  })();
 }
-function prefetchNext(){const n=queue[idx+1];if(n)prefetchSong(n);maybeRefill(false)}
+function prefetchNext(){preloadNextSong();maybeRefill(false)}
+function clearPreload(){preloadGen++;preloadedFor=null;preloadedReady=false;try{standby.pause();standby.removeAttribute("src");standby.load()}catch(e){}}
+// 切到已预载的下一首：ended/锁屏下一首时同步 play，不走异步取链（iOS 后台异步 play 必被拦）
+function playPreloadedNext(){
+  const next=queue[idx+1];
+  if(!next||preloadedFor!==next||!standby.src)return false;
+  const old=audio;audio=standby;standby=old;
+  preloadedFor=null;preloadedReady=false;preloadGen++;
+  idx=idx+1;const song=queue[idx];curSongRef=song;
+  const gen=++loadGen;loading=false;wantPlay=true;srcBad=false;diagClear();
+  pendingCands=urlCandidates(song).slice(1);
+  paintSong(song,gen);
+  const pr=audio.play();
+  if(pr&&pr.catch)pr.catch(()=>{loadSong(idx,true)});
+  try{old.pause()}catch(e){}
+  setTimeout(preloadNextSong,600);
+  maybeRefill(false);
+  return true;
+}
 function attemptUrl(url,autoplay){
   return new Promise(resolve=>{
     let done=false;
@@ -551,12 +585,7 @@ async function tryCandidates(song,cands,autoplay,gen){
   pendingCands=null;
   return "fail";
 }
-async function loadSong(i,autoplay,skip){
-  if(i<0||i>=queue.length)return;
-  skip=skip||0;
-  const gen=++loadGen;
-  idx=i;const song=queue[i];curSongRef=song;loading=true;if(!skip)diagClear();
-  wantPlay=!!autoplay;
+function paintSong(song,gen){
   updateHeart();
   $("title").textContent=simp(song.name);
   $("artist").textContent=simp(song.artist||"");
@@ -566,10 +595,10 @@ async function loadSong(i,autoplay,skip){
   lyrics=[];lrcIdx=-2;showLyrics(-1);
   $("fill").style.width="0";$("knob").style.left="0";
   $("tCur").textContent="0:00";$("tLeft").textContent="-0:00";
-  // 歌词与播放并行拉，播放失败也不耽误歌词
   songLyric(song).then(l=>{if(gen===loadGen&&queue[idx]===song){lyrics=l;lrcIdx=-2;showLyrics(-1)}}).catch(()=>{});
   if("mediaSession"in navigator){
     navigator.mediaSession.metadata=new MediaMetadata({title:song.name,artist:song.artist,album:song.album||""});
+    bindMediaSession();
   }
   songPic(song).then(pic=>{
     if(pic&&"mediaSession"in navigator&&gen===loadGen&&queue[idx]===song){
@@ -577,6 +606,15 @@ async function loadSong(i,autoplay,skip){
     }
   }).catch(()=>{});
   renderList();
+}
+async function loadSong(i,autoplay,skip){
+  if(i<0||i>=queue.length)return;
+  skip=skip||0;
+  const gen=++loadGen;
+  idx=i;const song=queue[i];curSongRef=song;loading=true;if(!skip)diagClear();
+  wantPlay=!!autoplay;
+  if(preloadedFor&&preloadedFor!==queue[idx+1])clearPreload();
+  paintSong(song,gen);
   maybeRefill(false);
   if(isBadVersion(song)){
     try{await refreshSongIds(song);if(gen!==loadGen)return;
@@ -608,9 +646,12 @@ async function loadSong(i,autoplay,skip){
     diagAdd("全源失败 err="+(audio.error?audio.error.code:"-")+" ready="+audio.readyState+" net="+audio.networkState);diagReveal();toast("播放失败，看自检小字");
   }
 }
-audio.addEventListener("play",()=>{playing=true;wantPlay=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx])});
-audio.addEventListener("pause",()=>{playing=false;setPlayIcon()});
-audio.addEventListener("timeupdate",()=>{
+function bindAudio(el){
+el.addEventListener("canplay",()=>markPreloadReady(el));
+el.addEventListener("canplaythrough",()=>markPreloadReady(el));
+el.addEventListener("play",()=>{if(el!==audio)return;playing=true;wantPlay=true;setPlayIcon();if(queue[idx])recordHistory(queue[idx]);preloadNextSong()});
+el.addEventListener("pause",()=>{if(el!==audio)return;if(!audio.ended)playing=false;setPlayIcon()});
+el.addEventListener("timeupdate",()=>{if(el!==audio)return;
   const d=audio.duration||0,c=audio.currentTime||0;
   if(d>0){
     const p=c/d*100;
@@ -623,25 +664,21 @@ audio.addEventListener("timeupdate",()=>{
     for(let k=0;k<lyrics.length;k++){if(lyrics[k].t<=c)i=k;else break}
     showLyrics(i);
   }
+  if(d>0&&d-c<45)preloadNextSong();
 });
-audio.addEventListener("ended",()=>{
+el.addEventListener("ended",()=>{
+  if(el!==audio)return;
   if(queue[idx])fmBump(queue[idx],3);
-  if(timerMode==="song"){clearTimer();toast("定时到，已停");return}
+  if(timerMode==="song"){clearTimer();playing=false;setPlayIcon();toast("定时到，已停");return}
   if(loopOne){audio.currentTime=0;const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>loadSong(idx,true));return}
+  if(playPreloadedNext())return;
   advanceQueue(true);
 });
-function syncMediaSession(){
-  if(!("mediaSession"in navigator))return;
-  try{navigator.mediaSession.playbackState=playing?"playing":"paused"}catch(e){}
-  try{if(audio.duration&&isFinite(audio.duration))navigator.mediaSession.setPositionState({duration:audio.duration,playbackRate:audio.playbackRate||1,position:Math.min(audio.currentTime||0,audio.duration)})}catch(e){}
-}
-audio.addEventListener("playing",syncMediaSession);
-audio.addEventListener("pause",syncMediaSession);
-setInterval(syncMediaSession,5000);
-audio.addEventListener("error",()=>{
-  if(loading||!audio.src)return;
+el.addEventListener("playing",()=>{if(el===audio){audioUnlocked=true;syncMediaSession()}});
+el.addEventListener("pause",()=>{if(el===audio)syncMediaSession()});
+el.addEventListener("error",()=>{
+  if(el!==audio||loading||!audio.src||audio.src.indexOf("data:")===0)return;
   srcBad=true;
-  // 播放中途出错：有备用源先换源，没有就自动下一首，不卡死
   if(wantPlay&&queue[idx]){
     const song=queue[idx],gen=++loadGen;loading=true;
     const cands=(pendingCands&&pendingCands.length)?pendingCands:urlCandidates(song);
@@ -652,6 +689,14 @@ audio.addEventListener("error",()=>{
     });
   }
 });
+}
+bindAudio($("audio"));bindAudio($("audio2"));
+function syncMediaSession(){
+  if(!("mediaSession"in navigator))return;
+  try{navigator.mediaSession.playbackState=playing?"playing":"paused"}catch(e){}
+  try{if(audio.duration&&isFinite(audio.duration))navigator.mediaSession.setPositionState({duration:audio.duration,playbackRate:audio.playbackRate||1,position:Math.min(audio.currentTime||0,audio.duration)})}catch(e){}
+}
+setInterval(syncMediaSession,5000);
 // 卡住看门狗：想播但进度12秒不动且没缓冲够，换源/跳歌
 let lastT=-1,lastMove=Date.now();
 setInterval(()=>{
@@ -670,18 +715,21 @@ setInterval(()=>{
 },3000);
 let audioUnlocked=false;
 function primeAudio(){
-  // iOS：必须在点击手势里先播一下解锁音频元素，否则异步取到地址后 play() 被拦、永远播不了
-  // 只在真播起来（playing 事件）才算解锁，提前标记会把竞态失败当成功、之后永远没声
-  if(audioUnlocked)return;
-  audio.muted=false;audio.volume=1;
+  // iOS：点击手势里把双元素都解锁，备用元素后台切换 play 才不被拦
+  [audio,standby].forEach(el=>{el.muted=false;el.volume=1});
   try{
+    if(!standby.src){
+      standby.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
+      const p2=standby.play();if(p2&&p2.catch)p2.catch(()=>{});
+      setTimeout(()=>{if(preloadedFor!==queue[idx+1])clearPreload()},400);
+    }
     if(!audio.src||srcBad||audio.error){
       audio.src="data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=";
       const pr=audio.play();if(pr&&pr.catch)pr.catch(()=>{});
     }
   }catch(e){}
 }
-audio.addEventListener("playing",()=>{audioUnlocked=true});
+
 $("playBtn").onclick=()=>{
   if(!queue.length){wantPlay=true;primeAudio();toast("选好歌自动播");return}
   if(audio.paused){
@@ -703,12 +751,16 @@ function noteSkip(){
 }
 $("nextBtn").onclick=()=>{if(queue.length){noteSkip();advanceQueue(true)}};
 $("prevBtn").onclick=()=>{if(queue.length){noteSkip();loadSong((idx-1+queue.length)%queue.length,true)}};
-if("mediaSession"in navigator){
-  navigator.mediaSession.setActionHandler("play",()=>audio.play());
-  navigator.mediaSession.setActionHandler("pause",()=>audio.pause());
-  navigator.mediaSession.setActionHandler("nexttrack",()=>$("nextBtn").click());
-  navigator.mediaSession.setActionHandler("previoustrack",()=>$("prevBtn").click());
+function bindMediaSession(){
+  if(!("mediaSession"in navigator))return;
+  const set=(a,fn)=>{try{navigator.mediaSession.setActionHandler(a,fn)}catch(e){}};
+  set("play",()=>{wantPlay=true;audio.play()});
+  set("pause",()=>{wantPlay=false;audio.pause()});
+  set("nexttrack",()=>{if(queue.length){noteSkip();if(!playPreloadedNext())advanceQueue(true)}});
+  set("previoustrack",()=>{if(queue.length){noteSkip();loadSong((idx-1+queue.length)%queue.length,true)}});
+  set("seekto",d=>{if(d&&isFinite(d.seekTime))audio.currentTime=d.seekTime});
 }
+bindMediaSession();
 // 进度拖动
 (function(){
   const bar=$("bar");let drag=false;
@@ -940,6 +992,7 @@ function maybeRefill(urgent){
       if(queue!==startQueue)return false;
       if(!fresh.length){lastRefillFail=Date.now();return false}
       queue=queue.concat(fresh);
+      setTimeout(preloadNextSong,300);
       if(queue.length>36&&idx>10){const drop=idx-1;queue=queue.slice(drop);idx-=drop}
       saveQueueCache();renderList();
       toast("新歌续上了");
@@ -951,6 +1004,7 @@ function maybeRefill(urgent){
 }
 async function advanceQueue(autoplay){
   if(!queue.length)return;
+  if(autoplay&&playPreloadedNext())return;
   if(idx+1<queue.length){loadSong(idx+1,autoplay);return}
   const from=queue[idx];
   toast("正在续新歌…");
