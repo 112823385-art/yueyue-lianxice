@@ -12,10 +12,10 @@
 <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
-<meta name="app-version" content="20261221-0035-music2">
-<!-- tingge-version:20261221-0035-music2 -->
+<meta name="app-version" content="20261221-0040-joox">
+<!-- tingge-version:20261221-0040-joox -->
 <script>
-(function(){var V="20261221-0035-music2";
+(function(){var V="20261221-0040-joox";
 function check(){fetch(location.pathname+"?_v="+Date.now(),{cache:"no-store"}).then(function(r){return r.text()}).then(function(t){
 var m=t.match(/tingge-version:([A-Za-z0-9-]+)/);
 if(m&&m[1]!==V&&location.search.indexOf("v="+m[1])<0){location.replace(location.pathname+"?v="+m[1]);}
@@ -202,7 +202,7 @@ body{
     <div class="sep"></div>
     <button id="timerBtn">定时</button>
   </div>
-  <div class="ver">v0035</div>
+  <div class="ver">v0040</div>
 </div>
 
 <div class="mask" id="mask"></div>
@@ -279,7 +279,7 @@ function isBadVersion(song){
   if(!song)return true;
   const name=String(song.name||""),album=String(song.album||""),artist=String(song.artist||"");
   const text=name+" "+album;
-  if(/翻唱|伴奏|直播|现场|演唱会|弹唱|清唱|路演|街头卖唱|试听|karaoke|ktv|instrumental|remix|混音版|dj版|加速版|减速版|抖音版|快手版|网红版|钢琴版|吉他版|尤克里里版|音乐盒|铃声|剪辑版|纯音乐版|无人声|off\s*vocal|backing\s*track/i.test(text))return true;
+  if(/翻唱|伴奏|直播|现场|現場|演唱会|演唱會|弹唱|彈唱|清唱|路演|街头卖唱|试听|試聽|鋼琴|钢琴|吉他|karaoke|ktv|instrumental|remix|混音版|dj版|加速版|减速版|抖音版|快手版|网红版|钢琴版|吉他版|尤克里里版|音乐盒|铃声|剪辑版|纯音乐版|无人声|off\s*vocal|backing\s*track/i.test(text))return true;
   if(/(?:^|[\s\-_（(【\[])live(?:$|[\s\-_）)】\]]|版|version)/i.test(text))return true;
   if(/(?:^|[\s\-_（(【\[])cover(?:$|[\s\-_）)】\]]|版|version)/i.test(text))return true;
   if(/(?:^|[\s\-_（(【\[])demo(?:$|[\s\-_）)】\]]|版|version)/i.test(text))return true;
@@ -298,7 +298,7 @@ function bestOriginal(found,want){
       artistList(x.artist).some(a=>wantA.some(w=>a.indexOf(w)>=0||w.indexOf(a)>=0)));
   }
   hits.sort((a,b)=>{
-    const score=x=>(normStrict(x.name)===normStrict(want.name)?2:0)+(x.album?1:0);
+    const score=x=>(x.source==="joox"?4:0)+(normStrict(x.name)===normStrict(want.name)?3:0)+(x.album?1:0)-(/精选|精選|情歌|排行榜|颁奖|頒獎|合辑|合輯/.test(x.album||"")?2:0);
     return score(b)-score(a);
   });
   return hits[0]||null;
@@ -308,28 +308,22 @@ function gd(params){return GD+"?"+new URLSearchParams(params).toString()}
 const searchCache=new Map();
 async function searchSongs(kw){
   if(searchCache.has(kw))return searchCache.get(kw);
-  const gdP=(async()=>{
-    const d=await fetchJson(gd({types:"search",source:"netease",name:kw,count:30}),1,5000);
+  // 主源 JOOX（原唱命中高、翻唱少），网易云兜底；已删 oiapi（翻唱/盗版混杂）
+  const mk=src=>(async()=>{
+    const d=await fetchJson(gd({types:"search",source:src,name:kw,count:30}),1,6000);
     if(!Array.isArray(d)||!d.length)throw new Error("empty");
-    return d.map(s=>({id:String(s.id),name:s.name,artist:(s.artist||[]).join(" / "),album:s.album||"",pic_id:s.pic_id||"",url_id:String(s.url_id||s.id),lyric_id:String(s.lyric_id||s.id),source:"netease"}));
+    return d.map(x=>({id:String(x.id),name:simp(x.name),artist:simp((x.artist||[]).join(" / ")),album:simp(x.album||""),pic_id:x.pic_id||"",url_id:String(x.url_id||x.id),lyric_id:String(x.lyric_id||x.id),source:src}));
   })();
-  const oiP=(async()=>{
-    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(kw),1,7000);
-    const items=((d&&d.data&&d.data.items)||[]).filter(i=>!(i.url&&i.url.indexOf("jd-musicrep-ts")>=0));
-    if(!items.length)throw new Error("empty");
-    return items.map(i=>({id:String(i.id),name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / "),album:"",pic_id:"",url_id:String(i.id),lyric_id:String(i.id),source:"netease",pic:httpsPic(i.picurl||""),directUrl:i.url||""}));
-  })();
-  // 两源合并找正版：先到先用，另一源多等1.5秒合并去重，原唱命中率更高
-  const first=await Promise.any([gdP.then(v=>({v,gd:true})),oiP.then(v=>({v,gd:false}))]).catch(()=>null);
-  if(!first)return[];
-  const other=await Promise.race([(first.gd?oiP:gdP).catch(()=>null),new Promise(r=>setTimeout(()=>r(null),500))]);
+  let joox=[];try{joox=await mk("joox")}catch(e){}
+  let netease=[];
+  if(!joox.length){try{netease=await mk("netease")}catch(e){}}
   const seen=new Map(),out=[];
-  (first.gd?first.v.concat(other||[]):(other||[]).concat(first.v)).forEach(x=>{
-    const k=String(x.id)+"|"+normStrict(x.name)+"|"+normStrict(x.artist);
+  joox.concat(netease).forEach(x=>{
+    const k=x.source+"|"+String(x.id);
     if(!seen.has(k)){seen.set(k,x);out.push(x)}
-    else{const keep=seen.get(k);if(!keep.directUrl&&x.directUrl)keep.directUrl=x.directUrl;if(!keep.pic&&x.pic)keep.pic=x.pic;if(!keep.pic_id&&x.pic_id)keep.pic_id=x.pic_id;if(!keep.album&&x.album)keep.album=x.album}
   });
-  searchCache.set(kw,out);return out;
+  if(out.length)searchCache.set(kw,out);
+  return out;
 }
 async function gdUrl(song,br){
   const d=await fetchJson(gd({types:"url",source:song.source||"netease",id:song.url_id||song.id,br:br}),1,3000);
@@ -337,12 +331,20 @@ async function gdUrl(song,br){
   throw new Error("gd empty");
 }
 async function refreshSongIds(song){
-  const found=await searchSongs(String(song.name).replace(/\s*[\(（【\[][^)）】\]]*[\)）】\]]\s*/g," ").trim()+" "+(song.artist||""));
-  const hit=bestOriginal(found,song);
+  const kw=String(song.name).replace(/\s*[\(（【\[][^)）】\]]*[\)）】\]]\s*/g," ").trim()+" "+(song.artist||"");
+  let found=await searchSongs(kw);
+  let hit=bestOriginal(found,song);
+  if(!hit){
+    // JOOX 没原唱再查网易云兜底
+    try{
+      const d=await fetchJson(gd({types:"search",source:"netease",name:kw,count:30}),1,6000);
+      if(Array.isArray(d))hit=bestOriginal(d.map(x=>({id:String(x.id),name:simp(x.name),artist:simp((x.artist||[]).join(" / ")),album:simp(x.album||""),pic_id:x.pic_id||"",url_id:String(x.url_id||x.id),lyric_id:String(x.lyric_id||x.id),source:"netease"})),song);
+    }catch(e){}
+  }
   if(!hit)throw new Error("no original version");
   const changed=String(hit.id)!==String(song.id);
-  song.id=hit.id;song.url_id=hit.url_id;song.lyric_id=hit.lyric_id;
-  song.name=hit.name;song.artist=hit.artist;if(hit.album)song.album=hit.album;
+  song.id=hit.id;song.url_id=hit.url_id;song.lyric_id=hit.lyric_id;song.source=hit.source;
+  if(hit.album)song.album=hit.album;
   if(hit.pic_id)song.pic_id=hit.pic_id;
   if(hit.directUrl)song.directUrl=hit.directUrl;
   return changed;
@@ -352,30 +354,24 @@ async function refreshSongIds(song){
 // 不吃过期缓存链/Referer/手势取链问题。直连只作中转挂掉时的兜底。
 const AUDIO_PROXY="https://8-229-105-110.sslip.io/music-ai-76e6c6/audio";
 function proxyUrl(song,br){
+  if(song.source==="joox"){
+    if(!song.id)throw new Error("no id");
+    return AUDIO_PROXY+"?src=joox&id="+encodeURIComponent(song.id)+"&br="+(br||192);
+  }
   if(!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
   return AUDIO_PROXY+"?id="+encodeURIComponent(song.id)+"&br="+(br||192);
 }
 function urlCandidates(song){
   const list=[];
   const push=(label,fn)=>list.push({label:label,fn:fn});
+  // 先按当前源播；失败再刷新匹配（优先 JOOX 原唱）换源
   push("proxy192",async()=>proxyUrl(song,192));
-  if(song.url_id||song.id)push("gd320",()=>gdUrl(song,320));
-  push("proxy128",async()=>proxyUrl(song,128));
-  push("injahow",async()=>{
-    try{await refreshSongIds(song)}catch(e){}
-    if(!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
-    return "https://api.injahow.cn/meting/?server=netease&type=url&id="+song.id;
-  });
-  if(song.url_id||song.id)push("gd128",()=>gdUrl(song,128));
-  if(song.directUrl)push("direct",async()=>httpsPic(song.directUrl));
-  push("oiapi",async()=>{
-    const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(song.name+" "+(song.artist||"")),1,9000);
-    const items=((d&&d.data&&d.data.items)||[]).filter(i=>i.url);
-    const hit=items.find(i=>i.url.indexOf("jd-musicrep-ts")<0&&String(i.id)===String(song.id)&&!isBadVersion({name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / ")}))||
-              items.find(i=>i.url.indexOf("jd-musicrep-ts")<0&&isOriginalHit({name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / ")},song));
-    if(hit&&hit.url)return httpsPic(hit.url);
-    throw new Error("oiapi empty");
-  });
+  push("gd192",()=>gdUrl(song,192));
+  push("gd128",()=>gdUrl(song,128));
+  push("refresh-proxy",async()=>{await refreshSongIds(song);return proxyUrl(song,192)});
+  push("refresh-gd192",async()=>{return gdUrl(song,192)});
+  push("refresh-gd128",async()=>{return gdUrl(song,128)});
+  if(song.source!=="joox"&&/^\d+$/.test(String(song.id||"")))push("injahow",async()=>"https://api.injahow.cn/meting/?server=netease&type=url&id="+song.id);
   return list;
 }
 async function songLyric(song){
@@ -387,15 +383,15 @@ async function songLyric(song){
     return l;
   };
   const injTry=async()=>{
-    if(!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
+    if(song.source==="joox"||!/^\d+$/.test(String(song.id||"")))throw new Error("no id");
     const r=await fetch("https://api.injahow.cn/meting/?server=netease&type=lrc&id="+song.id);
     if(!r.ok)throw new Error(r.status);
     const l=parseLrc(await r.text());
     if(!l.length)throw new Error("injahow lyric empty");
     return l;
   };
-  try{return await injTry()}catch(e){}
   try{return await gdTry()}catch(e){}
+  try{return await injTry()}catch(e){}
   // 两源都空：刷新id再试 injahow/GD
   try{
     await refreshSongIds(song);
@@ -413,26 +409,12 @@ async function picCandidates(song){
   const out=[];const add=u=>{u=httpsPic(u||"");if(u&&!isBrokenPic(u)&&!out.includes(u))out.push(u)};
   add(song.pic);
   if(out.length)return out;
-  // oiapi 封面最可靠（按 id 精确匹配优先），与 GD 并行取
-  const oiP=(async()=>{
-    const clean=song.name.replace(/\s*[\(（][^)）]*[\)）]\s*/g," ").trim();
-    for(const kw of [song.name+" "+song.artist,clean+" "+song.artist]){
-      try{
-        const d=await fetchJson("https://oiapi.net/api/Music_163?name="+encodeURIComponent(kw),1,12000);
-        const items=((d&&d.data&&d.data.items)||[]).filter(i=>i.picurl);
-        const hit=items.find(i=>String(i.id)===String(song.id))||items.find(i=>isOriginalHit({name:i.name,artist:(i.singers||[]).map(x=>x.name).join(" / ")},song));
-        if(hit)return hit.picurl;
-      }catch(e){}
-    }
-    return "";
-  })().catch(()=>"");
-  const gdP=(async()=>{
-    if(!song.pic_id)return "";
-    const d=await fetchJson(gd({types:"pic",source:song.source,id:song.pic_id,size:500}),1,6000);
-    return (d&&d.url)||"";
-  })().catch(()=>"");
-  add(await oiP);
-  if(!out.length)add(await gdP);
+  if(song.pic_id){
+    try{
+      const d=await fetchJson(gd({types:"pic",source:song.source||"netease",id:song.pic_id,size:500}),1,6000);
+      add(d&&d.url);
+    }catch(e){}
+  }
   return out;
 }
 function tryLoadImage(url){
@@ -478,7 +460,7 @@ function parseLrc(text){
   out.sort((a,b)=>a.t-b.t);
   return out;
 }
-const T2S={"溫":"温","愛":"爱","夢":"梦","淚":"泪","聽":"听","歌":"歌","風":"风","雲":"云","後":"后","來":"来","時":"时","間":"间","這":"这","個":"个","們":"们","為":"为","與":"与","無":"无","麼":"么","還":"还","過":"过","裡":"里","點":"点","開":"开","關":"关","見":"见","說":"说","話":"话","誰":"谁","讓":"让","給":"给","對":"对","當":"当","從":"从","將":"将","會":"会","長":"长","遠":"远","邊":"边","裡":"里","麼":"么","樣":"样","嗎":"吗","嗎":"吗","樂":"乐","歡":"欢","傷":"伤","離":"离","別":"别","記":"记","憶":"忆","懷":"怀","戀":"恋","情":"情","藍":"蓝","紅":"红","綠":"绿","黃":"黄","銀":"银","鐵":"铁","聲":"声","響":"响","靜":"静","輕":"轻","飛":"飞","鳥":"鸟","魚":"鱼","馬":"马","龍":"龙","鳳":"凤","華":"华","國":"国","臺":"台","灣":"湾","鄭":"郑","陳":"陈","張":"张","劉":"刘","楊":"杨","黃":"黄","周":"周","吳":"吴","徐":"徐","孫":"孙","胡":"胡","朱":"朱","高":"高","林":"林","何":"何","郭":"郭","羅":"罗","梁":"梁","宋":"宋","謝":"谢","韓":"韩","唐":"唐","馮":"冯","鄧":"邓","曹":"曹","彭":"彭","曾":"曾","蕭":"萧","田":"田","董":"董","袁":"袁","潘":"潘","蔡":"蔡","蔣":"蒋","余":"余","葉":"叶","蘇":"苏","程":"程","魏":"魏","呂":"吕","丁":"丁","任":"任","沈":"沈","姚":"姚","盧":"卢","姜":"姜","崔":"崔","鍾":"钟","譚":"谭","陸":"陆","範":"范","金":"金","石":"石","廖":"廖","賈":"贾","夏":"夏","韋":"韦","付":"付","方":"方","白":"白","鄒":"邹","孟":"孟","熊":"熊","秦":"秦","邱":"邱","江":"江","尹":"尹","薛":"薛","閆":"闫","段":"段","雷":"雷","侯":"侯","龍":"龙","史":"史","陶":"陶","黎":"黎","賀":"贺","顧":"顾","毛":"毛","郝":"郝","龔":"龚","邵":"邵","萬":"万","錢":"钱","嚴":"严","覃":"覃","武":"武","戴":"戴","莫":"莫","孔":"孔","向":"向","湯":"汤"};
+const T2S={"溫":"温","愛":"爱","夢":"梦","淚":"泪","聽":"听","歌":"歌","風":"风","雲":"云","後":"后","來":"来","時":"时","間":"间","這":"这","個":"个","們":"们","為":"为","與":"与","無":"无","麼":"么","還":"还","過":"过","裡":"里","點":"点","開":"开","關":"关","見":"见","說":"说","話":"话","誰":"谁","讓":"让","給":"给","對":"对","當":"当","從":"从","將":"将","會":"会","長":"长","遠":"远","邊":"边","裡":"里","麼":"么","樣":"样","嗎":"吗","嗎":"吗","樂":"乐","歡":"欢","傷":"伤","離":"离","別":"别","記":"记","憶":"忆","懷":"怀","戀":"恋","情":"情","藍":"蓝","紅":"红","綠":"绿","黃":"黄","銀":"银","鐵":"铁","聲":"声","響":"响","靜":"静","輕":"轻","飛":"飞","鳥":"鸟","魚":"鱼","馬":"马","龍":"龙","鳳":"凤","華":"华","國":"国","臺":"台","灣":"湾","鄭":"郑","陳":"陈","張":"张","劉":"刘","楊":"杨","黃":"黄","周":"周","吳":"吴","徐":"徐","孫":"孙","胡":"胡","朱":"朱","高":"高","林":"林","何":"何","郭":"郭","羅":"罗","梁":"梁","宋":"宋","謝":"谢","韓":"韩","唐":"唐","馮":"冯","鄧":"邓","曹":"曹","彭":"彭","曾":"曾","蕭":"萧","田":"田","董":"董","袁":"袁","潘":"潘","蔡":"蔡","蔣":"蒋","余":"余","葉":"叶","蘇":"苏","程":"程","魏":"魏","呂":"吕","丁":"丁","任":"任","沈":"沈","姚":"姚","盧":"卢","姜":"姜","崔":"崔","鍾":"钟","譚":"谭","陸":"陆","範":"范","金":"金","石":"石","廖":"廖","賈":"贾","夏":"夏","韋":"韦","付":"付","方":"方","白":"白","鄒":"邹","孟":"孟","熊":"熊","秦":"秦","邱":"邱","江":"江","尹":"尹","薛":"薛","閆":"闫","段":"段","雷":"雷","侯":"侯","龍":"龙","史":"史","陶":"陶","黎":"黎","賀":"贺","顧":"顾","毛":"毛","郝":"郝","龔":"龚","邵":"邵","萬":"万","錢":"钱","嚴":"严","覃":"覃","武":"武","戴":"戴","莫":"莫","孔":"孔","向":"向","湯":"汤","倫":"伦","傑":"杰","氣":"气","説":"说","說":"说","約":"约","淺":"浅","擱":"搁","國":"国","場":"场","會":"会","試":"试","鋼":"钢","琴":"琴","精選":"精选","專輯":"专辑","輯":"辑","選":"选","這":"这","裡":"里","麼":"么","為":"为","無":"无","與":"与","還":"还","過":"过","聽":"听","風":"风","雲":"云","夢":"梦","淚":"泪","愛":"爱","溫":"温","後":"后","來":"来","時":"时","間":"间","個":"个","們":"们","開":"开","關":"关","見":"见","話":"话","誰":"谁","讓":"让","給":"给","對":"对","當":"当","從":"从","將":"将","長":"长","遠":"远","邊":"边","樂":"乐","歡":"欢","傷":"伤","離":"离","別":"别","記":"记","憶":"忆","懷":"怀","戀":"恋","藍":"蓝","紅":"红","綠":"绿","黃":"黄","銀":"银","鐵":"铁","聲":"声","響":"响","靜":"静","輕":"轻","飛":"飞","鳥":"鸟","魚":"鱼","馬":"马","龍":"龙","鳳":"凤","華":"华","臺":"台","灣":"湾","鄭":"郑","陳":"陈","張":"张","劉":"刘","楊":"杨","吳":"吴","孫":"孙","朱":"朱","盧":"卢","蔣":"蒋","鄧":"邓","韓":"韩","馮":"冯","蕭":"萧","葉":"叶","蘇":"苏","呂":"吕","鍾":"钟","譚":"谭","陸":"陆","範":"范","廖":"廖","賈":"贾","韋":"韦","鄒":"邹","孟":"孟","龔":"龚","萬":"万","錢":"钱","嚴":"严","閆":"闫","賀":"贺","顧":"顾","龔":"龚","邵":"邵","湯":"汤","齊":"齐","齋":"斋","齣":"出","齡":"龄","齒":"齿","龜":"龟"};
 function simp(t){return String(t||"").replace(/[\u4e00-\u9fff]/g,c=>T2S[c]||c)}
 function fmt(s){if(!isFinite(s)||s<0)s=0;s=Math.floor(s);return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")}
 function setPlayIcon(){
@@ -582,6 +564,10 @@ async function loadSong(i,autoplay,skip){
       else{wantPlay=false;playing=false;setPlayIcon();toast("没找到正版")}
       return;
     }
+  }
+  if(song.source!=="joox"&&!song._jooxTried){
+    song._jooxTried=true;
+    try{await refreshSongIds(song);if(gen!==loadGen)return;saveQueueCache()}catch(e){}
   }
   const r=await tryCandidates(song,urlCandidates(song),autoplay,gen);
   if(gen!==loadGen)return;
@@ -823,8 +809,8 @@ async function rulePicks(part,taste,onSong){
   return out;
 }
 let aiBusy=false,aiGen=0;
-function saveQueueCache(){try{localStorage.setItem("tingge.queue.v1",JSON.stringify(queue.map(s=>({id:s.id,name:s.name,artist:s.artist,album:s.album||"",pic_id:s.pic_id||"",url_id:s.url_id,lyric_id:s.lyric_id,source:s.source,pic:s.pic||""}))))}catch(e){}}
-function loadQueueCache(){try{const q=JSON.parse(localStorage.getItem("tingge.queue.v1")||"[]");return Array.isArray(q)?q.filter(s=>s&&s.name&&!isBadVersion(s)):[]}catch(e){return[]}}
+function saveQueueCache(){try{localStorage.setItem("tingge.queue.v2",JSON.stringify(queue.map(s=>({id:s.id,name:s.name,artist:s.artist,album:s.album||"",pic_id:s.pic_id||"",url_id:s.url_id,lyric_id:s.lyric_id,source:s.source,pic:s.pic||""}))))}catch(e){}}
+function loadQueueCache(){try{const q=JSON.parse(localStorage.getItem("tingge.queue.v2")||"[]");return Array.isArray(q)?q.filter(s=>s&&s.name&&!isBadVersion(s)):[]}catch(e){return[]}}
 async function aiRecommend(){
   if(aiBusy)return;aiBusy=true;
   const gen=++aiGen;
