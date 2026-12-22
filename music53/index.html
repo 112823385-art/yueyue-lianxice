@@ -294,7 +294,8 @@ $('sheetQQ').onclick=()=>{if(sheetSong&&sheetSong.qqUrl)window.open(sheetSong.qq
 $('sheetFav').onclick=()=>{toggleLikeSong(sheetSong);closeSheet()};
 $('sheetPlay').onclick=()=>{closeSheet();if(sheetPlayFn)sheetPlayFn()};
 async function fetchSongs(kw,limit){
-const r=await fetch('https://oiapi.net/api/Kuwo?msg='+encodeURIComponent(kw)+'&page=1&limit='+(limit||20));
+const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),8000);
+let r;try{r=await fetch('https://oiapi.net/api/Kuwo?msg='+encodeURIComponent(kw)+'&page=1&limit='+(limit||20),{signal:ctrl.signal})}finally{clearTimeout(timer)}
 const j=await r.json();let items=(j.data&&j.data.items)||[];
 items=items.map((s,i)=>({...s,_kw:kw,_n:i+1}));
 const bad=/伴奏|翻唱|cover|铃声|片段/i;
@@ -320,13 +321,49 @@ if(r.status===503){qqConfigured=false;throw new Error('qq_not_configured')}
 if(!r.ok)throw new Error('qq '+r.status);
 qqConfigured=true;return r.json();
 }
+const T2S={'劉':'刘','陳':'陈','張':'张','楊':'杨','黃':'黄','吳':'吴','鄭':'郑','馮':'冯','蔣':'蒋','韓':'韩','羅':'罗','謝':'谢','鄧':'邓','許':'许','呂':'吕','蘇':'苏','盧':'卢','賈':'贾','葉':'叶','閻':'闫','鍾':'钟','範':'范','譚':'谭','鄒':'邹','陸':'陆','顧':'顾','龍':'龙','萬':'万','錢':'钱','湯':'汤','賀':'贺','賴':'赖','龔':'龚','龐':'庞','蘭':'兰','顏':'颜','嚴':'严','溫':'温','蘆':'芦','魯':'鲁','韋':'韦','畢':'毕','聶':'聂','叢':'丛','齊':'齐','傑':'杰','倫':'伦','學':'学','華':'华','孫':'孙','靜':'静','謙':'谦','榮':'荣','單':'单','純':'纯','瀧':'泷','嵩':'嵩','紅':'红','楠':'楠','維':'维','靚':'靓','穎':'颖','筆':'笔','暢':'畅','婭':'娅','綺':'绮','憶':'忆','嬅':'嬅','兒':'儿','鋒':'锋','詠':'咏','麟':'麟','國':'国','艷':'艳','賢':'贤','齊':'齐','蕭':'萧','亞':'亚','軒':'轩','瑋':'玮','丞':'丞','韶':'韶','涵':'涵','詩':'诗','夢':'梦','愛':'爱','戀':'恋','傷':'伤','離':'离','別':'别','這':'这','麼':'么','裡':'里','麼':'么','時':'时','間':'间','點':'点','還':'还','過':'过','來':'来','個':'个','們':'们','為':'为','與':'与','對':'对','說':'说','聽':'听','見':'见','長':'长','門':'门','開':'开','關':'关','風':'风','雲':'云','雨':'雨','雪':'雪','月':'月','星':'星','光':'光','夜':'夜','夢':'梦','心':'心','情':'情','淚':'泪','笑':'笑','哭':'哭','樂':'乐','歡':'欢','喜':'喜','憂':'忧','愁':'愁','憶':'忆','念':'念','想':'想','望':'望','盼':'盼','歸':'归','遠':'远','近':'近','高':'高','低':'低','大':'大','小':'小','天':'天','地':'地','海':'海','山':'山','水':'水','火':'火','木':'木','林':'林','森':'森','花':'花','草':'草','葉':'叶','紅':'红','綠':'绿','藍':'蓝','白':'白','黑':'黑','金':'金','銀':'银','銅':'铜','鐵':'铁','鋼':'钢','轉':'转','傷':'伤','離':'离','別':'别','夢':'梦','愛':'爱','戀':'恋','憶':'忆','歡':'欢','麼':'么','這':'这','裡':'里','點':'点','間':'间','時':'时','過':'过','來':'来','個':'个','們':'们','為':'为','與':'与','對':'对','說':'说','聽':'听','見':'见','長':'长','門':'门','開':'开','關':'关','風':'风','雲':'云','淚':'泪','樂':'乐','憂':'忧','歸':'归','遠':'远','綠':'绿','藍':'蓝','銀':'银','銅':'铜','鐵':'铁','麼':'么','麼':'么','麼':'么'};
+const t2s=s=>(s||'').split('').map(c=>T2S[c]||c).join('');
+const normName=s=>t2s(s||'').toLowerCase().replace(/[\s\-·・.。'’"“”()（）\[\]【】]/g,'');
+const singerParts=s=>t2s(s||'').replace(/\b(feat\.?|ft\.?|with)\b/gi,'/').split(/[\/&、,，;；+×]|\s+与\s+|\s+和\s+/).map(normName).filter(Boolean);
+function singerScore(qSinger,xSinger){
+const q=singerParts(qSinger),x=singerParts(xSinger);
+if(!q.length||!x.length)return 0;
+if(q.join('/')===x.join('/'))return 3;
+const exact=q.filter(p=>x.includes(p)).length;
+if(exact===q.length||exact===x.length)return 3;
+if(exact>0)return 2;
+const part=q.some(p=>p.length>=2&&x.some(y=>y.length>=2&&(y.includes(p)||p.includes(y))));
+return part?1:0;
+}
+const normTitle=s=>normName((s||'').replace(/[（(\[【][^）)\]】]*[）)\]】]/g,''));
+function songScore(qSong,xSong){
+const q=normTitle(qSong),x=normTitle(xSong);
+if(!q||!x)return 0;
+if(q===x)return 3;
+if(q.length>=2&&x.length>=2&&(x.includes(q)||q.includes(x)))return 2;
+return 0;
+}
+function pickMatch(items,qSong,qSinger){
+const bad=/伴奏|翻唱|cover|铃声|片段/i;
+let best=null;
+(items||[]).forEach((x,i)=>{
+if(!x||bad.test(x.song||''))return;
+const ss=songScore(qSong,x.song),as=singerScore(qSinger,x.singer);
+if(!ss||!as)return;
+let rank=ss===3&&as===3?100:ss===2&&as===3?90:ss===3&&as===2?80:ss===2&&as===2?70:ss===3?60:50;
+if(realPic(x))rank+=1;
+if(/live|现场/i.test(x.song||''))rank-=5;
+if(!best||rank>best.rank)best={hit:x,rank,songScore:ss,singerScore:as};
+});
+return best;
+}
 async function qqEnrich(list,reason){
 const found=await Promise.all(list.slice(0,12).map(async q=>{
-const base={song:q.songName,singer:q.singerName,album:'QQ音乐',rid:'QQ_'+q.songMid,qqMid:q.songMid,qqUrl:q.songH5Url,picture:'',_kw:q.songName+' '+q.singerName,_n:1,_reason:reason};
-try{const items=await fetchSongs(base._kw,8);
-const hit=items.find(x=>realPic(x)&&norm(x.song).includes(norm(q.songName).slice(0,4))&&norm(x.singer).includes(norm(q.singerName).slice(0,2)))||items.find(x=>realPic(x)&&norm(x.song).includes(norm(q.songName).slice(0,4)));
-if(hit)return{...hit,qqMid:q.songMid,qqUrl:q.songH5Url,_reason:reason};
-}catch(e){}
+const base={song:q.songName,singer:q.singerName,album:'QQ音乐',rid:'QQ_'+q.songMid,qqMid:q.songMid,qqUrl:q.songH5Url,picture:q.picture||'',_kw:q.songName+' '+q.singerName,_n:1,_reason:reason};
+let best=null;
+try{best=pickMatch(await fetchSongs(base._kw,10),q.songName,q.singerName)}catch(e){}
+if(!best){try{best=pickMatch(await fetchSongs(q.songName,12),q.songName,q.singerName)}catch(e){}}
+if(best)return{...best.hit,picture:q.picture||best.hit.picture,qqMid:q.songMid,qqUrl:q.songH5Url,_reason:reason};
 return base;
 }));
 const out=[],seen=new Set();
@@ -355,7 +392,8 @@ if(cached.length){reco=cached;renderListen()}
 const seeds=['晴天 周杰伦','后来 刘若英','十年 陈奕迅','温柔 五月天','夜曲 周杰伦','稻香 周杰伦'];
 try{
 const picks=await Promise.all(seeds.map(async q=>{
-try{const items=await fetchSongs(q,6);return items.find(s=>realPic(s)&&s.song.length<12&&!/live|现场/i.test(s.song))||items.find(s=>realPic(s)&&s.song.length<12)||items[0]}catch(e){return null}
+const sp=q.split(' '),singer=sp.pop(),song=sp.join(' ');
+try{const best=pickMatch(await fetchSongs(q,8),song,singer);return best?best.hit:null}catch(e){return null}
 }));
 const out=[];
 for(const pick of picks){if(pick&&!out.some(x=>x.rid===pick.rid))out.push(pick)}
@@ -389,16 +427,16 @@ if(aiBusy)return;aiBusy=true;
 const mood=moodNow(),singers=tasteSingers().slice(0,3);
 const known=new Set(liked.concat(recent.slice(0,8)).map(s=>s.rid));
 const queries=[];
-singers.forEach(name=>queries.push({q:name,reason:'因为你常听'+name}));
+singers.forEach(name=>queries.push({q:name,singer:name,reason:'因为你常听'+name}));
 searches.slice(0,2).forEach(kw=>queries.push({q:kw,reason:'因为你搜过「'+kw+'」'}));
 mood.kw.forEach(kw=>queries.push({q:kw,reason:mood.label}));
 if(!singers.length&&!searches.length)queries.push({q:'周杰伦',reason:'先从经典开始学你'},{q:'陈奕迅',reason:'先从经典开始学你'});
 aiWhyText=singers.length?('偏爱 '+singers.join('、')+' · '+mood.label):(mood.label+' · 多听几首更准');if($('aiWhy'))$('aiWhy').textContent=aiWhyText;
 try{
-const groups=await Promise.all(queries.slice(0,6).map(async({q,reason})=>{
+const groups=await Promise.all(queries.slice(0,6).map(async({q,singer,reason})=>{
 try{
 const items=await fetchSongs(q,20);
-return items.filter(s=>realPic(s)&&s.song.length<16&&!/live|现场|伴奏|翻唱|助眠|睡眠|睡觉|白噪音|胎教|冥想/i.test(s.song+s.singer)&&!known.has(s.rid))
+return items.filter(s=>realPic(s)&&s.song.length<16&&(!singer||singerScore(singer,s.singer)>=2)&&!/live|现场|伴奏|翻唱|助眠|睡眠|睡觉|白噪音|胎教|冥想/i.test(s.song+s.singer)&&!known.has(s.rid))
 .map(s=>({...s,_reason:reason}));
 }catch(e){return[]}
 }));
@@ -449,9 +487,9 @@ try{
 const r=await fetch('https://oiapi.net/api/Kuwo?msg='+encodeURIComponent(kw)+'&n='+n+'&br='+br);
 const j=await r.json(),d=j.data;
 if(!d||!d.url)throw 0;
-const tOk=norm(d.song).includes(norm(s.song).slice(0,4))||norm(s.song).includes(norm(d.song).slice(0,4));
-const aOk=!s.singer||norm(d.singer).includes(norm(s.singer).slice(0,2))||norm(s.singer).includes(norm(d.singer).slice(0,2));
-if(!tOk&&!aOk)throw 0;
+const tOk=songScore(s.song,d.song)>=2;
+const aOk=!s.singer||singerScore(s.singer,d.singer)>=1;
+if(!tOk||!aOk)throw 0;
 if(token!==playToken)return;
 audio.src=d.url;await audio.play();status('');
 }catch(e){tryAttempt(token)}
