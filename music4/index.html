@@ -1,0 +1,110 @@
+<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>听歌</title><style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}body{margin:0;font-family:-apple-system,"PingFang SC",sans-serif;background:#0b0b12;color:#fff;min-height:100dvh}
+.wrap{max-width:520px;margin:0 auto;padding:calc(18px + env(safe-area-inset-top)) 18px calc(20px + env(safe-area-inset-bottom))}
+h1{font-size:28px;margin:4px 0 2px}.ver{color:#888;font-size:12px}
+.search{display:flex;gap:8px;margin:16px 0}input{flex:1;padding:13px 14px;border-radius:14px;border:1px solid #333;background:#171722;color:#fff;font-size:16px;outline:none}
+button{border:0;border-radius:14px;background:#fa2d48;color:#fff;padding:0 18px;font-size:16px}
+.cover{width:72%;aspect-ratio:1;margin:18px auto;border-radius:24px;background:linear-gradient(145deg,#333,#111);object-fit:cover;display:block;box-shadow:0 20px 50px #0009}
+#title{font-size:24px;font-weight:700;text-align:center}#artist{color:#aaa;text-align:center;margin-top:4px;min-height:20px}
+#status{text-align:center;color:#8e8ea3;font-size:13px;min-height:18px;margin-top:8px}
+.controls{display:flex;justify-content:center;align-items:center;gap:26px;margin:14px 0}
+.controls button{background:none;font-size:30px;padding:8px}#playBtn{width:72px;height:72px;border-radius:50%;background:#fa2d48;font-size:30px}
+input[type=range]{width:100%;accent-color:#fa2d48}.times{display:flex;justify-content:space-between;color:#888;font-size:12px}
+.song{display:flex;gap:12px;align-items:center;padding:11px 4px;border-bottom:1px solid #222;cursor:pointer}
+.song img{width:48px;height:48px;border-radius:10px;object-fit:cover;background:#222}.song b{display:block;font-size:16px}.song span{color:#999;font-size:13px}
+.song.on b{color:#fa2d48}.heart{margin-left:auto;background:none;font-size:22px;padding:6px}
+.tabs{display:flex;gap:8px;margin:10px 0}.tabs button{background:#1c1c28;padding:9px 16px;font-size:14px}.tabs button.on{background:#fa2d48}
+</style></head><body><div class="wrap">
+<h1>听歌</h1><div class="ver">v4.0 · MusicSquare 酷我源</div>
+<div class="search"><input id="kw" placeholder="搜歌名或歌手" enterkeyhint="search"><button id="go">搜索</button></div>
+<img class="cover" id="cover" alt="">
+<div id="title">搜一首歌开始</div><div id="artist"></div><div id="status"></div>
+<input type="range" id="seek" min="0" max="100" value="0"><div class="times"><span id="cur">0:00</span><span id="dur">0:00</span></div>
+<div class="controls"><button id="prevBtn">⏮</button><button id="playBtn">▶</button><button id="nextBtn">⏭</button></div>
+<div class="tabs"><button id="tabSearch" class="on">搜索结果</button><button id="tabLiked">我喜欢</button></div>
+<div id="list"></div>
+</div><audio id="audio" preload="auto" playsinline></audio>
+<script>
+const $=id=>document.getElementById(id),audio=$('audio');
+let songs=[],idx=-1,tab='search',attempts=[],attemptI=0,playToken=0;
+let liked=JSON.parse(localStorage.getItem('tingge4.liked')||'[]');
+const norm=s=>(s||'').toLowerCase().replace(/[\s\-·・()（）\[\]]/g,'');
+const fmt=t=>isFinite(t)?Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0'):'0:00';
+function status(t){$('status').textContent=t||''}
+function render(){
+const data=tab==='liked'?liked:songs;
+$('tabSearch').className=tab==='search'?'on':'';$('tabLiked').className=tab==='liked'?'on':'';
+$('list').innerHTML=data.map((s,i)=>`<div class="song ${tab==='search'&&i===idx?'on':''}" data-i="${i}"><img src="${s.picture||''}"><div><b>${s.song}</b><span>${s.singer} · ${s.album||''}</span></div><button class="heart" data-h="${i}">${liked.some(x=>x.rid===s.rid)?'❤️':'🤍'}</button></div>`).join('')||'<p style="color:#888">暂无</p>';
+document.querySelectorAll('.song').forEach(el=>el.onclick=e=>{
+const i=+el.dataset.i;
+if(e.target.dataset.h!==undefined){toggleLike(data[i]);return}
+if(tab==='liked'){songs=liked.slice();tab='search'}
+playAt(i);
+});
+}
+function toggleLike(s){
+const i=liked.findIndex(x=>x.rid===s.rid);
+if(i>=0)liked.splice(i,1);else liked.push(s);
+localStorage.setItem('tingge4.liked',JSON.stringify(liked));render();
+}
+async function search(){
+const kw=$('kw').value.trim();if(!kw)return;
+status('搜索中…');tab='search';
+try{
+const r=await fetch('https://oiapi.net/api/Kuwo?msg='+encodeURIComponent(kw)+'&page=1&limit=20');
+const j=await r.json();let items=(j.data&&j.data.items)||[];
+items=items.map((s,i)=>({...s,_kw:kw,_n:i+1}));
+const bad=/伴奏|翻唱|cover|铃声|片段/i;
+songs=items.filter(s=>!bad.test(s.song)).concat(items.filter(s=>bad.test(s.song)));
+status(songs.length?'点一首播放':'没搜到');render();
+}catch(e){status('搜索失败，再试一次')}
+}
+function buildAttempts(s){
+const base=[[s._kw||(s.song+' '+s.singer),s._n||1,5],
+[s.song+' '+s.singer+' '+(s.album||''),1,5],
+[s.song+' '+s.singer,1,5],
+[s._kw||s.song,s._n||1,3],
+[s.song+' '+s.singer+' '+(s.album||''),1,3],
+[s.song,1,5],[s._kw||s.song,s._n||1,1]];
+const seen=new Set();return base.filter(a=>{const k=a.join('|');if(seen.has(k))return false;seen.add(k);return true});
+}
+async function tryAttempt(token){
+if(token!==playToken)return;
+if(attemptI>=attempts.length){status('这首暂时播不了，换一首试试');$('playBtn').textContent='▶';return}
+const s=songs[idx],[kw,n,br]=attempts[attemptI++];
+status('加载中…（'+attemptI+'/'+attempts.length+'）');
+try{
+const r=await fetch('https://oiapi.net/api/Kuwo?msg='+encodeURIComponent(kw)+'&n='+n+'&br='+br);
+const j=await r.json(),d=j.data;
+if(!d||!d.url)throw 0;
+// 防串歌：歌名或歌手对不上就跳过这一路
+const tOk=norm(d.song).includes(norm(s.song).slice(0,4))||norm(s.song).includes(norm(d.song).slice(0,4));
+const aOk=!s.singer||norm(d.singer).includes(norm(s.singer).slice(0,2))||norm(s.singer).includes(norm(d.singer).slice(0,2));
+if(!tOk&&!aOk)throw 0;
+if(token!==playToken)return;
+audio.src=d.url;await audio.play();status('');
+}catch(e){tryAttempt(token)}
+}
+function playAt(i){
+if(i<0||i>=songs.length)return;idx=i;const s=songs[i];
+$('title').textContent=s.song;$('artist').textContent=s.singer+(s.album?' · '+s.album:'');
+$('cover').src=s.picture||'';attempts=buildAttempts(s);attemptI=0;
+render();tryAttempt(++playToken);
+if('mediaSession' in navigator){navigator.mediaSession.metadata=new MediaMetadata({title:s.song,artist:s.singer,album:s.album||'',artwork:s.picture?[{src:s.picture}]:[]})}
+}
+audio.onerror=()=>{if(!audio.paused||audio.currentTime<2)tryAttempt(playToken)};
+audio.onplay=()=>$('playBtn').textContent='⏸';
+audio.onpause=()=>$('playBtn').textContent='▶';
+audio.onended=()=>playAt(idx+1<songs.length?idx+1:0);
+audio.ontimeupdate=()=>{$('cur').textContent=fmt(audio.currentTime);$('dur').textContent=fmt(audio.duration);if(audio.duration)$('seek').value=audio.currentTime/audio.duration*100};
+$('seek').oninput=e=>{if(audio.duration)audio.currentTime=e.target.value/100*audio.duration};
+$('playBtn').onclick=()=>{if(idx<0){if(songs.length)playAt(0);else{$('kw').focus()}return}audio.paused?audio.play():audio.pause()};
+$('nextBtn').onclick=()=>playAt(idx+1<songs.length?idx+1:0);
+$('prevBtn').onclick=()=>playAt(idx>0?idx-1:songs.length-1);
+$('go').onclick=search;$('kw').onkeydown=e=>{if(e.key==='Enter')search()};
+$('tabSearch').onclick=()=>{tab='search';render()};$('tabLiked').onclick=()=>{tab='liked';render()};
+render();
+</script></body></html>
