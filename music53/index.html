@@ -93,9 +93,9 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height
 </style></head><body>
 
 <div class="page on" id="pg-listen">
-<div class="large">现在就听</div><div class="ver">v5.5 · 私人FM · 智谱AI推歌</div>
+<div class="large">现在就听</div><div class="ver">v5.6 · 私人FM · QQ猜你喜欢</div>
 <div class="sec first">最近播放</div><div class="cards" id="recentCards"></div>
-<div class="sec">为你推荐</div><div id="recoList"></div>
+<div class="sec" id="recoTitle">QQ每日推荐</div><div id="recoList"></div>
 </div>
 
 <div class="page" id="pg-library">
@@ -156,6 +156,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height
 <div class="sheetCard">
 <div class="sheetHead"><img id="sheetArt" alt="" referrerpolicy="no-referrer"><div style="flex:1;min-width:0"><b id="sheetTitle"></b><span id="sheetArtist"></span></div></div>
 <button class="sheetBtn" id="sheetFav"></button>
+<button class="sheetBtn" id="sheetQQ" style="display:none"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 18V5l10-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="16" cy="16" r="3"/></svg>在QQ音乐打开（会员播放）</button>
 <button class="sheetBtn" id="sheetPlay"><svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7z"/></svg>播放</button>
 </div>
 <button id="sheetCancel">取消</button>
@@ -222,6 +223,7 @@ $('recentCards').innerHTML=fmCard+cards.map((s,i)=>`<div class="card" data-i="${
 $('fmCard').onclick=async e=>{
 if(e.target.closest('#fmRefresh'))return;
 if(Date.now()<suppressClickUntil)return;
+if(qqConfigured===false){qqLoginSheet();return}
 if(!aiSongs.length){toast('私人FM挑歌中…');await loadAI(true)}
 if(aiSongs.length){fmPlaying=true;queue=aiSongs.slice();playAt(0)}
 else toast('私人FM这批没挑出来，点换一批再试');
@@ -282,12 +284,13 @@ if(!s)return;sheetSong=s;sheetPlayFn=playFn;
 $('sheetArt').src=picSize(s,300);
 $('sheetTitle').textContent=s.song;
 $('sheetArtist').textContent=s.singer+(s.album?' · '+s.album:'');
-const isLiked=liked.some(x=>x.rid===s.rid);
+const isLiked=liked.some(x=>x.rid===s.rid);$('sheetFav').style.display='flex';$('sheetPlay').style.display='flex';$('sheetQQ').style.display=s.qqUrl?'flex':'none';
 $('sheetFav').innerHTML='<svg width="24" height="24" viewBox="0 0 24 24" fill="'+(isLiked?'currentColor':'none')+'" stroke="currentColor" stroke-width="1.8"><path d="M12 20.5S3.5 15.4 2 10.6C.8 7 3.2 4 6.4 4c2 0 3.8 1.1 5.6 3.2C13.8 5.1 15.6 4 17.6 4c3.2 0 5.6 3 4.4 6.6C20.5 15.4 12 20.5 12 20.5z"/></svg>'+(isLiked?'从「我喜欢」移除':'收藏到「我喜欢」歌单');
 $('sheetWrap').classList.add('on');
 }
 $('sheetBg').onclick=closeSheet;
 $('sheetCancel').onclick=closeSheet;
+$('sheetQQ').onclick=()=>{if(sheetSong&&sheetSong.qqUrl)window.open(sheetSong.qqUrl,'_blank')};
 $('sheetFav').onclick=()=>{toggleLikeSong(sheetSong);closeSheet()};
 $('sheetPlay').onclick=()=>{closeSheet();if(sheetPlayFn)sheetPlayFn()};
 async function fetchSongs(kw,limit){
@@ -300,11 +303,53 @@ return items.filter(s=>!bad.test(s.song)).concat(items.filter(s=>bad.test(s.song
 async function search(){
 const kw=$('kw').value.trim();if(!kw)return;
 searches=[kw].concat(searches.filter(x=>x!==kw)).slice(0,20);localStorage.setItem('tingge5.searches',JSON.stringify(searches));
-status('搜索中…');
+status('QQ音乐搜索中…');
+try{const j=await qqPost('/qq/search',{keyword:kw});
+searchSongs=await qqEnrich(j.songs||[],'QQ音乐');
+status(searchSongs.length?'':'没搜到');renderSearch();return}catch(e){}
 try{searchSongs=await fetchSongs(kw);status(searchSongs.length?'':'没搜到');renderSearch()}
 catch(e){status('搜索失败，再试一次')}
 }
+
+const RELAY='https://8-229-105-110.sslip.io/music-ai-76e6c6';
+let qqConfigured=null,qqHabit=JSON.parse(localStorage.getItem('tingge5.qqHabit')||'null');
+async function qqPost(route,body){
+const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),15000);
+let r;try{r=await fetch(RELAY+route,{method:'POST',headers:{'Content-Type':'application/json'},signal:ctrl.signal,body:JSON.stringify(body||{})})}finally{clearTimeout(timer)}
+if(r.status===503){qqConfigured=false;throw new Error('qq_not_configured')}
+if(!r.ok)throw new Error('qq '+r.status);
+qqConfigured=true;return r.json();
+}
+async function qqEnrich(list,reason){
+const found=await Promise.all(list.slice(0,12).map(async q=>{
+const base={song:q.songName,singer:q.singerName,album:'QQ音乐',rid:'QQ_'+q.songMid,qqMid:q.songMid,qqUrl:q.songH5Url,picture:'',_kw:q.songName+' '+q.singerName,_n:1,_reason:reason};
+try{const items=await fetchSongs(base._kw,8);
+const hit=items.find(x=>realPic(x)&&norm(x.song).includes(norm(q.songName).slice(0,4))&&norm(x.singer).includes(norm(q.singerName).slice(0,2)))||items.find(x=>realPic(x)&&norm(x.song).includes(norm(q.songName).slice(0,4)));
+if(hit)return{...hit,qqMid:q.songMid,qqUrl:q.songH5Url,_reason:reason};
+}catch(e){}
+return base;
+}));
+const out=[],seen=new Set();
+found.forEach(x=>{if(x&&!seen.has(x.rid)){seen.add(x.rid);out.push(x)}});
+return out;
+}
+async function loadQQHabit(){
+try{const j=await qqPost('/qq/habit',{});
+if(j.habit&&(j.habit.topSingers.length||j.habit.topSongs.length)){
+qqHabit=j.habit;localStorage.setItem('tingge5.qqHabit',JSON.stringify(qqHabit));
+if(qqHabit.topSingers.length)aiWhyText='QQ猜你喜欢 · 常听 '+qqHabit.topSingers.slice(0,3).join('、');
+renderListen();
+}}catch(e){}
+}
+function qqLoginSheet(){
+openSheet({song:'QQ音乐未登录',singer:'点下方在QQ音乐打开，扫码登录后生成接入Key',album:'',rid:'qq-login',picture:'',qqUrl:'https://y.qq.com/n/ryqq_v2/qqmusic_skills'},null);
+$('sheetFav').style.display='none';$('sheetPlay').style.display='none';
+}
 async function loadReco(){
+try{const j=await qqPost('/qq/daily',{});
+const out=await qqEnrich(j.songs||[],'QQ每日推荐');
+if(out.length){reco=out;localStorage.setItem('tingge5.reco',JSON.stringify(out));renderAll();return}
+}catch(e){if(e.message==='qq_not_configured')$('recoTitle').textContent='为你推荐（QQ未登录）'}
 const cached=JSON.parse(localStorage.getItem('tingge5.reco')||'[]');
 if(cached.length){reco=cached;renderListen()}
 const seeds=['晴天 周杰伦','后来 刘若英','十年 陈奕迅','温柔 五月天','夜曲 周杰伦','稻香 周杰伦'];
@@ -335,6 +380,7 @@ Object.keys(plays).forEach(rid=>{
 const s=liked.concat(recent).find(x=>x.rid===rid);
 if(s)add(s.singer,Math.min(3,plays[rid]*0.5));
 });
+if(qqHabit)qqHabit.topSingers.forEach((n,i)=>add(n,6-i));
 return Object.entries(score).sort((a,b)=>b[1]-a[1]).map(x=>x[0]);
 }
 let aiBusy=false;
@@ -371,26 +417,19 @@ aiBusy=false;
 
 async function loadAI(force){
 if(aiBusy)return;aiBusy=true;
-const mood=moodNow(),singers=tasteSingers().slice(0,8);
-aiWhyText='智谱AI按你的口味挑 · 90/00为主';if($('aiWhy'))$('aiWhy').textContent=aiWhyText;
+aiWhyText='QQ猜你喜欢挑歌中…';if($('aiWhy'))$('aiWhy').textContent=aiWhyText;
 try{
-const avoid=liked.concat(recent).map(s=>s.song+' - '+s.singer);
-const ctrl=new AbortController();const timer=setTimeout(()=>ctrl.abort(),35000);
-const r=await fetch('https://8-229-105-110.sslip.io/music-ai-76e6c6/pick',{method:'POST',headers:{'Content-Type':'application/json'},signal:ctrl.signal,body:JSON.stringify({hour:new Date().getHours(),mood:mood.label+'；用户口味90年代和2000年代为主，80年代少量，不要更老',tasteArtists:singers,tasteSongs:liked.slice(0,15).map(s=>s.song+' - '+s.singer),tasteSearches:searches.slice(0,10),recentArtists:recent.slice(0,5).map(s=>s.singer),avoid})});
-clearTimeout(timer);
-if(!r.ok)throw new Error('relay '+r.status);
-const j=await r.json();const picks=(j.songs||[]).slice(0,12);
-if(!picks.length)throw new Error('empty');
-const found=await Promise.all(picks.map(async pk=>{
-try{const items=await fetchSongs(pk.name+' '+pk.artist,10);
-const hit=items.find(s=>realPic(s)&&norm(s.song).includes(norm(pk.name).slice(0,4))&&norm(s.singer).includes(norm(pk.artist).slice(0,2)))||items.find(s=>realPic(s)&&norm(s.song).includes(norm(pk.name).slice(0,4)));
-return hit?{...hit,_reason:'智谱AI · '+(pk.year||'90/00经典')}:null}catch(e){return null}
-}));
-const out=[];const seen=new Set();
-found.forEach(s=>{if(s&&!seen.has(s.rid)){seen.add(s.rid);out.push(s)}});
-if(out.length){aiSongs=out.slice(0,8);localStorage.setItem('tingge5.ai',JSON.stringify(aiSongs));aiWhyText='智谱AI挑好了 · '+(singers.length?'偏爱 '+singers.slice(0,3).join('、'):'90/00为主');renderListen();aiBusy=false;return}
-throw new Error('no playable');
-}catch(e){aiBusy=false;return loadAILocal(force)}
+const j=await qqPost('/qq/radio',{});
+const out=await qqEnrich(j.songs||[],'QQ猜你喜欢');
+if(!out.length)throw new Error('empty');
+aiSongs=out.slice(0,10);localStorage.setItem('tingge5.ai',JSON.stringify(aiSongs));
+aiWhyText=qqHabit&&qqHabit.topSingers.length?('QQ猜你喜欢 · 常听 '+qqHabit.topSingers.slice(0,3).join('、')):'QQ猜你喜欢 · 按你的QQ听歌习惯';
+renderListen();aiBusy=false;loadQQHabit();return;
+}catch(e){
+aiBusy=false;
+if(e.message==='qq_not_configured'){aiWhyText='QQ音乐未登录 · 点私人FM扫码接入';renderListen()}
+return loadAILocal(force);
+}
 }
 function buildAttempts(s){
 const base=[[s._kw||(s.song+' '+s.singer),s._n||1,5],
@@ -482,7 +521,7 @@ document.querySelectorAll('[data-lib]').forEach(el=>el.onclick=()=>{libMode=el.d
 $('kw').onkeydown=e=>{if(e.key==='Enter'){$('kw').blur();search()}};
 let debounce;$('kw').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(search,650)};
 try{aiSongs=JSON.parse(localStorage.getItem('tingge5.ai')||'[]')}catch(e){aiSongs=[]}
-syncPlayBtn();renderAll();loadReco();loadAI();
+syncPlayBtn();renderAll();loadReco();loadAI();loadQQHabit();
 (function(){try{if(!/^https?:$/.test(location.protocol)||sessionStorage.getItem('tingge5.checked'))return;sessionStorage.setItem('tingge5.checked','1');
-fetch(location.pathname+'?_check='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/v5\.(\d+) · 私人FM/);if(m&&+m[1]>5)location.replace(location.pathname+'?v='+Date.now())}).catch(()=>{})}catch(e){}})();
+fetch(location.pathname+'?_check='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/v5\.(\d+) · 私人FM/);if(m&&+m[1]>6)location.replace(location.pathname+'?v='+Date.now())}).catch(()=>{})}catch(e){}})();
 </script></body></html>
