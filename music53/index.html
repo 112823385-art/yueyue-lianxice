@@ -516,27 +516,51 @@ function renderLyrics(){
 $('lyrInner').innerHTML=lyrics.map((l,i)=>`<div class="lyrLine" data-i="${i}">${esc(l.txt)}</div>`).join('');
 lyrIdx=-1;updateStage();syncLyrics(true);
 }
+function parseLrc(text){
+const out=[];
+for(const line of String(text||'').split(/\r?\n/)){
+const m=line.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/);
+if(!m)continue;
+const txt=m[3].trim();
+if(!txt||txt==='暂无歌词')continue;
+if(/^(词|曲|编曲|制作人|混音|录音|合声|吉他|贝斯|鼓|弦乐|母带|OP|SP|出品|发行|监制|策划|统筹)/.test(txt))continue;
+out.push({t:+m[1]*60+parseFloat(m[2]),txt});
+}
+return out.filter((x,k,a)=>(k===0||x.t>a[k-1].t)&&!(k<3&&x.txt.includes(' - ')));
+}
 async function loadLyrics(s){
 lyrics=[];lyrIdx=-1;lyrRid=s.rid;lyrLoading=true;renderLyrics();
-let m=String(s.rid||'').match(/^MUSIC_(\d+)$/);
-if(!m){
-try{const best=pickMatch(await fetchSongs(s.song+' '+s.singer,10),s.song,s.singer);
-if(best)m=String(best.hit.rid||'').match(/^MUSIC_(\d+)$/)}catch(e){}
+const done=list=>{lyrLoading=false;if(lyrRid===s.rid){lyrics=list;renderLyrics()}};
+try{
+let mid=s.qqMid||'';
+if(!mid){
+try{
+const j=await qqPost('/qq/search',{keyword:s.song+' '+s.singer});
+const hit=(j.songs||[]).find(x=>norm(x.songName)===norm(s.song)&&singerScore(s.singer,x.singerName)>=1)
+||(j.songs||[]).find(x=>norm(x.songName).includes(norm(s.song).slice(0,4))&&singerScore(s.singer,x.singerName)>=2);
+if(hit)mid=hit.songMid;
+}catch(e){}
 }
 if(lyrRid!==s.rid)return;
-if(!m){lyrLoading=false;updateStage();return}
-const id=m[1];
-if(lyrCache[id]){lyrLoading=false;if(lyrRid===s.rid){lyrics=lyrCache[id];renderLyrics()}return}
-try{
-const r=await fetch('https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId='+id);
+if(mid){
+if(lyrCache[mid]){done(lyrCache[mid]);return}
+const r=await fetch('https://api.injahow.cn/meting/?server=tencent&type=lrc&id='+encodeURIComponent(mid));
+const list=parseLrc(await r.text());
+lyrCache[mid]=list;
+if(list.length){done(list);return}
+}
+const m=String(s.rid||'').match(/^MUSIC_(\d+)$/);
+if(m){
+const r=await fetch('https://m.kuwo.cn/newh5/singles/songinfoandlrc?musicId='+m[1]);
 const j=await r.json();
 const list=((j.data&&j.data.lrclist)||[])
 .map(x=>({t:parseFloat(x.time),txt:String(x.lineLyric||'').trim()}))
 .filter(x=>x.txt&&isFinite(x.t)&&!/^(词|曲|编曲|制作人|混音|录音|合声|吉他|贝斯|鼓|弦乐|母带|OP|SP|出品|发行|监制|策划|统筹)/.test(x.txt))
-.filter((x,i,a)=>(i===0||x.t>a[i-1].t)&&!(i<3&&x.txt.includes(' - ')));
-lyrCache[id]=list;lyrLoading=false;
-if(lyrRid===s.rid){lyrics=list;renderLyrics()}
-}catch(e){lyrLoading=false;if(lyrRid===s.rid)updateStage()}
+.filter((x,k,a)=>(k===0||x.t>a[k-1].t)&&!(k<3&&x.txt.includes(' - ')));
+done(list);return;
+}
+done([]);
+}catch(e){done([])}
 }
 function syncLyrics(force){
 if(!lyrics.length)return;
