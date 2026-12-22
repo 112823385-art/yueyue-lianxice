@@ -104,6 +104,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height
 #timerSheet .sheetBtn{justify-content:space-between}
 #timerSheet .ck{color:#fa2d48;font-weight:700}
 #timerCancel{width:100%;margin-top:8px;padding:16px;border:0;border-radius:16px;background:rgba(250,250,252,.98);font-size:17px;font-weight:600;color:#007aff;cursor:pointer}
+#audioDebug{position:fixed;left:0;right:0;bottom:calc(2px + env(safe-area-inset-bottom));text-align:center;font-size:10px;color:#aeaeb2;z-index:55;pointer-events:none}
 #nowstatus{text-align:center;color:rgba(255,255,255,.65);font-size:13px;min-height:18px;margin-top:10px}
 
 #stage{position:relative;flex:1;min-height:0;margin-top:4px;color:#000;cursor:pointer}
@@ -166,7 +167,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height
 <button id="nextBtn" aria-label="下一首"><svg width="34" height="34" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5l8 7-8 7z"/><rect x="15.5" y="5" width="2.6" height="14" rx="1"/></svg></button>
 </div>
 <div class="volume"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M4 9v6h4l5 4V5L8 9H4z"/></svg>
-<input type="range" id="vol" min="0" max="100" value="80">
+<input type="range" id="vol" min="0" max="100" value="100">
 <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 9c1.2 1.6 1.2 4.4 0 6M18.5 6.5c2.4 3.2 2.4 7.8 0 11" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/></svg></div>
 <div class="bottomrow">
 <button id="lyricBtn" aria-label="歌词"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 10h7M7 14h10"/></svg></button>
@@ -194,15 +195,17 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height
 <button id="sheetCancel">取消</button>
 </div></div>
 <div id="toast"></div>
-<audio id="audio" preload="auto" playsinline></audio>
-<audio id="preloadAudio" preload="metadata" playsinline style="display:none"></audio>
+<div id="audioDebug"></div>
+<audio id="audioA" preload="auto" playsinline></audio>
+<audio id="audioB" preload="auto" playsinline></audio>
 <script>
-const $=id=>document.getElementById(id),audio=$('audio');
+const $=id=>document.getElementById(id);
+let audio=$('audioA'),standby=$('audioB'),switchMode='同元素',audioUnlocked=false;
 const PLAY='<svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5l11 7-11 7z"/></svg>';
 const PAUSE='<svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
 const BIGPLAY='<svg width="56" height="56" viewBox="0 0 24 24" fill="currentColor"><path d="M8 4.5l12 7.5-12 7.5z"/></svg>';
 const BIGPAUSE='<svg width="56" height="56" viewBox="0 0 24 24" fill="currentColor"><rect x="5.5" y="4.5" width="4.6" height="15" rx="1.4"/><rect x="13.9" y="4.5" width="4.6" height="15" rx="1.4"/></svg>';
-let queue=[],idx=-1,searchSongs=[],aiSongs=[],attempts=[],attemptI=0,playToken=0,wantPlay=false,urlCache={},urlPending={},preparedRid='',errRetriedFor='',lastRefill=0,sleepAt=0,sleepEndOfSong=false,sleepInt=null,baseVol=.8,aiWhyText='QQ猜你喜欢',fmPlaying=false,dailyPlaying=false,recoAll=[],lyrics=[],lyrIdx=-1,lyrRid='',lyrCache={},lyrRaf=0,lyrLoading=false;
+let queue=[],idx=-1,searchSongs=[],aiSongs=[],attempts=[],attemptI=0,playToken=0,wantPlay=false,urlCache={},urlCacheAt={},urlPending={},failedUrls=new Set(),preparedRid='',errRetriedFor='',lastRefill=0,sleepAt=0,sleepEndOfSong=false,sleepInt=null,baseVol=1,aiWhyText='QQ猜你喜欢',fmPlaying=false,dailyPlaying=false,recoAll=[],lyrics=[],lyrIdx=-1,lyrRid='',lyrCache={},lyrRaf=0,lyrLoading=false;
 let reco=[
 {song:'晴天',singer:'周杰伦',album:'叶惠美',rid:'MUSIC_228908',picture:'https://img1.kuwo.cn/star/albumcover/800/s3s94/93/211513640.jpg',_kw:'晴天 周杰伦',_n:1},
 {song:'后来',singer:'刘若英',album:'2020 刘若英陪你 献上录音专辑',rid:'MUSIC_96765035',picture:'https://kwimg4.kuwo.cn/star/albumcover/800/s4s68/34/3776980601.jpg',_kw:'后来 刘若英',_n:1},
@@ -589,11 +592,27 @@ const base=[[s._kw||(s.song+' '+s.singer),s._n||1,5],
 [s.song,1,5],[s._kw||s.song,s._n||1,1]];
 const seen=new Set();return base.filter(a=>{const k=a.join('|');if(seen.has(k))return false;seen.add(k);return true});
 }
-/* 息屏切歌:下一首播放链在当前曲播放中提前解析缓存,ended 时同步换 src+play,
-   不在锁屏/后台等网络后再 play(iOS 会拦非手势的异步 play,亮屏才恢复)。
-   预加载只用 preload=metadata 暖连接取音频头,不整首下载费流量。 */
+/* 息屏切歌二轮:iOS WebClip 同元素后台换 src 会出现进度走但无声,隐藏预加载元素
+   还可能扰动音频会话。改双 audio 交替:下一首在备用元素 preload=auto 预备,
+   ended 时备用元素直接 play、旧元素随后暂停;两元素都在首次手势时解锁。 */
+function setSessionType(){try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}}
+function ensureAudible(el){el=el||audio;try{el.muted=false;el.volume=baseVol}catch(e){}setSessionType()}
+function debugAudio(note){
+const d=$('audioDebug');if(!d)return;
+const st=(navigator.audioSession&&navigator.audioSession.type)||'无audioSession';
+d.textContent='自检 '+(note||switchMode)+' 音量'+Math.round((audio.volume||0)*100)+'% '+(audio.muted?'静音':'非静音')+' 会话'+st+' ready'+audio.readyState+(audio.paused?' 暂停':' 播放中');
+}
+function unlockAudioElements(){
+if(audioUnlocked)return;audioUnlocked=true;setSessionType();
+const silent='data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+[audio,standby].forEach(el=>{
+if(el.src)return;
+try{el.muted=true;el.src=silent;const p=el.play();if(p&&p.then)p.then(()=>{el.pause();el.removeAttribute('src');el.load();el.muted=false;el.volume=baseVol}).catch(()=>{el.muted=false;el.volume=baseVol})}catch(e){el.muted=false}
+});
+}
+document.addEventListener('pointerdown',unlockAudioElements,{once:true,capture:true});
 async function resolveUrl(song,force){
-if(!force&&urlCache[song.rid])return urlCache[song.rid];
+if(!force&&urlCache[song.rid]&&Date.now()-(urlCacheAt[song.rid]||0)<120000)return urlCache[song.rid];
 if(!force&&urlPending[song.rid])return urlPending[song.rid];
 const p=(async()=>{
 for(const [kw,n,br] of buildAttempts(song)){
@@ -603,7 +622,8 @@ const j=await r.json(),d=j.data;
 if(!d||!d.url)continue;
 if(songScore(song.song,d.song)<2)continue;
 if(song.singer&&singerScore(song.singer,d.singer)<1)continue;
-urlCache[song.rid]=d.url;return d.url;
+const cand=d.url.replace(/^http:/,'https:');if(failedUrls.has(cand))continue;
+const url=cand;urlCache[song.rid]=url;urlCacheAt[song.rid]=Date.now();return url;
 }catch(e){}
 }
 return '';
@@ -612,10 +632,12 @@ urlPending[song.rid]=p;
 try{return await p}finally{if(urlPending[song.rid]===p)delete urlPending[song.rid]}
 }
 function startPlay(token){
+ensureAudible(audio);
 const p=audio.play();
+if(p&&p.then)p.then(()=>debugAudio()).catch(()=>debugAudio('play被拦'));
 if(p&&p.catch)p.catch(e=>{
 console.warn('play blocked',e&&e.name);
-const retry=()=>{if(token===playToken&&wantPlay&&audio.paused)audio.play().catch(()=>{})};
+const retry=()=>{if(token!==playToken||!wantPlay)return;if(audio.error){recoverCurrent();return}if(audio.paused){ensureAudible(audio);audio.play().catch(()=>{})}};
 audio.addEventListener('canplay',retry,{once:true});
 setTimeout(retry,350);
 });
@@ -626,7 +648,7 @@ status('加载中…');
 const url=await resolveUrl(song);
 if(token!==playToken)return;
 if(!url){status('这首暂时播不了，换一首试试');return}
-audio.src=url;startPlay(token);status('');
+switchMode='同元素';ensureAudible(audio);audio.src=url;startPlay(token);status('');
 }
 function prepareNext(){
 if(!queue.length||idx<0)return;
@@ -640,21 +662,28 @@ if(add.length){queue=queue.concat(add);preparedRid='';prepareNext()}
 }
 });
 }
+if(audio.duration&&isFinite(audio.duration)&&audio.duration-audio.currentTime>75)return;
 const ni=idx+1<queue.length?idx+1:0,song=queue[ni];
 if(!song||ni===idx)return;
-if(preparedRid===song.rid&&urlCache[song.rid])return;
+if(preparedRid===song.rid&&urlCache[song.rid]&&Date.now()-(urlCacheAt[song.rid]||0)<120000)return;
 preparedRid=song.rid;
 resolveUrl(song).then(url=>{
 if(!url||preparedRid!==song.rid)return;
-const pa=$('preloadAudio');
-if(pa&&pa.src!==url){pa.src=url;pa.load()}
+if(standby.dataset.rid!==song.rid||standby.src!==url){
+standby.dataset.rid=song.rid;standby.dataset.retried='';standby.preload='auto';ensureAudible(standby);
+standby.src=url;standby.load();
+}
 }).catch(()=>{});
 }
 function playAt(i){
 if(i<0||i>=queue.length)return;idx=i;const s=queue[i];
 wantPlay=true;errRetriedFor='';
-const token=++playToken,cached=urlCache[s.rid];
-if(cached){audio.src=cached;startPlay(token);status('')}
+const token=++playToken,cached=(urlCache[s.rid]&&Date.now()-(urlCacheAt[s.rid]||0)<120000)?urlCache[s.rid]:'';
+if(cached&&standby.dataset.rid===s.rid&&standby.src){
+const old=audio;audio=standby;standby=old;switchMode='双元素交替';
+ensureAudible(audio);startPlay(token);status('');
+old.pause();old.removeAttribute('src');old.dataset.rid='';old.load();ensureAudible(standby);
+}else if(cached){switchMode='同元素';ensureAudible(audio);audio.src=cached;startPlay(token);status('')}
 $('miniTitle').textContent=s.song;$('miniArtist').textContent=s.singer;
 $('miniArt').src=realPic(s);
 $('nowTitle').textContent=s.song;$('nowArtist').textContent=s.singer;
@@ -664,12 +693,12 @@ recent=[s].concat(recent.filter(r=>r.rid!==s.rid)).slice(0,30);
 plays[s.rid]=(plays[s.rid]||0)+1;localStorage.setItem('tingge5.plays',JSON.stringify(plays));
 localStorage.setItem('tingge5.recent',JSON.stringify(recent));
 attempts=buildAttempts(s);attemptI=0;
-renderAll();loadLyrics(s);
+if(!document.hidden)renderAll();loadLyrics(s);
 if(!cached)tryAttempt(token);
 prepareNext();
 if('mediaSession' in navigator){
 navigator.mediaSession.metadata=new MediaMetadata({title:s.song,artist:s.singer,album:s.album||'',artwork:realPic(s)?[{src:realPic(s),sizes:'800x800',type:'image/jpeg'}]:[]});
-navigator.mediaSession.setActionHandler('play',()=>{wantPlay=true;audio.play()});
+navigator.mediaSession.setActionHandler('play',()=>{wantPlay=true;ensureAudible(audio);audio.play()});
 navigator.mediaSession.setActionHandler('pause',()=>{wantPlay=false;audio.pause()});
 navigator.mediaSession.setActionHandler('nexttrack',next);
 navigator.mediaSession.setActionHandler('previoustrack',prev);
@@ -689,10 +718,30 @@ $('miniPlay').innerHTML=audio.paused?PLAY:PAUSE;
 $('playBtn').innerHTML=audio.paused?BIGPLAY:BIGPAUSE;
 $('now').classList.toggle('paused',audio.paused);
 }
-audio.onerror=()=>{const song=queue[idx];if(!song||audio.currentTime>=2)return;const k=song.rid+'#'+playToken;if(errRetriedFor===k)return;errRetriedFor=k;delete urlCache[song.rid];if(preparedRid===song.rid)preparedRid='';resolveUrl(song,true).then(url=>{if(url&&queue[idx]===song){audio.src=url;startPlay(playToken)}})};
-audio.onplay=()=>{wantPlay=true;if('mediaSession' in navigator)navigator.mediaSession.playbackState='playing';syncPlayBtn();updateStage();lyrLoop();prepareNext()};audio.onpause=()=>{if('mediaSession' in navigator)navigator.mediaSession.playbackState='paused';syncPlayBtn();updateStage();syncLyrics(true)};
-audio.onended=()=>{if(sleepEndOfSong){clearSleep();wantPlay=false;audio.pause();toast('定时关闭，已暂停');syncPlayBtn();return}next()};
-audio.ontimeupdate=()=>{
+function recoverCurrent(){
+const song=queue[idx];if(!song||audio.currentTime>=2)return;
+const k=song.rid+'#'+playToken;const n=errRetriedFor.startsWith(k)?(+errRetriedFor.slice(k.length+1)||0):0;
+if(n>=6)return;errRetriedFor=k+'#'+(n+1);if(audio.src)failedUrls.add(audio.src);
+delete urlCache[song.rid];delete urlCacheAt[song.rid];if(preparedRid===song.rid)preparedRid='';
+debugAudio('链失效重取');
+resolveUrl(song,true).then(url=>{if(url&&queue[idx]===song){switchMode='同元素';ensureAudible(audio);audio.src=url;startPlay(playToken)}});
+}
+function attachAudio(el){
+el.addEventListener('error',()=>{
+if(el===audio){recoverCurrent();return}
+const rid=el.dataset.rid,song=queue.find(x=>x.rid===rid);
+if(!song||(+el.dataset.retried||0)>=6)return;el.dataset.retried=String((+el.dataset.retried||0)+1);if(el.src)failedUrls.add(el.src);
+delete urlCache[rid];delete urlCacheAt[rid];
+resolveUrl(song,true).then(url=>{if(url&&el===standby&&el.dataset.rid===rid){ensureAudible(el);el.src=url;el.load()}});
+});
+el.addEventListener('play',()=>{if(el!==audio)return;wantPlay=true;ensureAudible(audio);if('mediaSession' in navigator)navigator.mediaSession.playbackState='playing';syncPlayBtn();if(!document.hidden){updateStage();lyrLoop()}prepareNext();debugAudio()});
+el.addEventListener('playing',()=>{if(el!==audio)return;ensureAudible(audio);debugAudio()});
+el.addEventListener('pause',()=>{if(el!==audio)return;if('mediaSession' in navigator)navigator.mediaSession.playbackState='paused';syncPlayBtn();if(!document.hidden){updateStage();syncLyrics(true)}debugAudio()});
+el.addEventListener('ended',()=>{if(el!==audio)return;if(sleepEndOfSong){clearSleep();wantPlay=false;audio.pause();toast('定时关闭，已暂停');syncPlayBtn();return}next()});
+el.addEventListener('timeupdate',()=>{if(el!==audio)return;onAudioTime()});
+}
+attachAudio(audio);attachAudio(standby);
+function onAudioTime(){
 $('cur').textContent=fmt(audio.currentTime);
 $('remain').textContent='-'+fmt(Math.max(0,(audio.duration||0)-audio.currentTime));
 if(audio.duration)$('seek').value=audio.currentTime/audio.duration*1000;
@@ -700,13 +749,14 @@ syncLyrics();
 checkSleep();
 if(audio.duration&&audio.duration-audio.currentTime<45)prepareNext();
 if('mediaSession' in navigator&&navigator.mediaSession.setPositionState&&isFinite(audio.duration)&&audio.duration>0){try{navigator.mediaSession.setPositionState({duration:audio.duration,playbackRate:audio.playbackRate,position:Math.min(audio.currentTime,audio.duration)})}catch(e){}}
-};
-function resumeIfWanted(){if(!wantPlay||idx<0)return;if(audio.ended)next();else if(audio.paused)audio.play().catch(()=>{})}
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkSleep();resumeIfWanted()}});
+if(Math.floor(audio.currentTime)!==onAudioTime._s){onAudioTime._s=Math.floor(audio.currentTime);debugAudio()}
+}
+function resumeIfWanted(){ensureAudible(audio);debugAudio();if(!wantPlay||idx<0)return;if(audio.ended)next();else if(audio.paused)audio.play().catch(()=>{})}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderAll();checkSleep();resumeIfWanted()}});
 window.addEventListener('pageshow',resumeIfWanted);
 $('seek').oninput=e=>{if(audio.duration)audio.currentTime=e.target.value/1000*audio.duration};
-$('vol').oninput=e=>{baseVol=e.target.value/100;audio.volume=baseVol};
-audio.volume=.8;
+$('vol').oninput=e=>{baseVol=e.target.value/100;audio.volume=baseVol;standby.volume=baseVol;audio.muted=false;standby.muted=false;debugAudio()};
+ensureAudible(audio);ensureAudible(standby);setSessionType();debugAudio('待播');
 $('playBtn').onclick=togglePlay;$('miniPlay').onclick=e=>{e.stopPropagation();togglePlay()};
 $('nextBtn').onclick=next;$('miniNext').onclick=e=>{e.stopPropagation();next()};
 $('prevBtn').onclick=prev;$('starBtn').onclick=toggleLike;
@@ -742,14 +792,14 @@ b.querySelector('.ck').textContent=cur?'✓':'';
 function clearSleep(restoreVol){
 sleepAt=0;sleepEndOfSong=false;
 if(sleepInt){clearInterval(sleepInt);sleepInt=null}
-if(restoreVol!==false)audio.volume=baseVol;
+if(restoreVol!==false){audio.volume=baseVol;audio.muted=false;standby.volume=baseVol;standby.muted=false}
 syncSleepUI();
 }
 function checkSleep(){
 if(!sleepAt)return;
 const left=sleepAt-Date.now();
 if(left<=0){
-clearSleep(false);wantPlay=false;audio.pause();audio.volume=baseVol;
+clearSleep(false);wantPlay=false;audio.pause();audio.volume=baseVol;audio.muted=false;
 toast('定时关闭，已暂停');syncSleepUI();return;
 }
 if(left<10000&&!audio.paused)audio.volume=baseVol*Math.max(0,left/10000);
