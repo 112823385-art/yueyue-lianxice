@@ -247,7 +247,7 @@ attachLongPress(row,()=>openSheet(song(),play));
 });
 }
 function renderListen(){
-const fmSong=(fmPlaying&&queue[idx])?queue[idx]:aiSongs[0];
+const fmSong=(fmPlaying&&queue[idx])?queue[idx]:(aiSongs[0]||queue[idx]||reco[0]||recoAll[0]);
 const fmCover=fmSong?picSize(fmSong,800):'';
 const onAir=fmPlaying&&!audio.paused;
 $('fmWrap').innerHTML=`<div class="fmArt" id="fmCard">${fmCover?`<img class="fmBg" src="${esc(fmCover)}" referrerpolicy="no-referrer">`:''}<div class="fmShade"></div><button class="fmRadio${dailyPlaying&&idx>=0&&!audio.paused?' dailyOn':''}" id="fmRadioBtn" aria-label="播放QQ每日推荐"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><path d="M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M6 18a8.5 8.5 0 010-12M18 6a8.5 8.5 0 010 12"/></svg></button><div class="fmText"><b>私人FM${onAir?'<span class="fmOnAir">ON AIR · 播放中</span>':''}</b><span id="aiWhy">${esc(aiWhyText)}</span></div><button class="fmRefresh" id="fmRefresh" aria-label="换一批">换一批</button><span class="fmPlay" id="fmPlayBtn">${fmPlaying&&!audio.paused?'<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>':'<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" style="margin-left:3px"><path d="M7 4.5v15l13-7.5z"/></svg>'}</span></div>`;
@@ -581,7 +581,7 @@ if(i===lyrIdx&&!force)return;
 lyrIdx=i;
 const big=$('lyrBig'),next=$('lyrNext');
 const cur=i>=0?lyrics[i].txt:(lyrics[0]?lyrics[0].txt:'');
-const nxt=i+1<lyrics.length?lyrics[i+1].txt:'';
+const nxt=(i<0?1:i+1)<lyrics.length?lyrics[i<0?1:i+1].txt:'';
 const maxLen=Math.max(...cur.replace(/\s+/g,'').split('').length?[Math.ceil(cur.replace(/\s+/g,'').length/2)]:[0]);
 big.className=maxLen>7?'sz32':(maxLen>5?'sz38':'');
 big.innerHTML=bigLyricHtml(cur);
