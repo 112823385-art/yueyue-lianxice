@@ -529,7 +529,7 @@ if(idx<0){if(reco.length){queue=reco.slice();playAt(0)}else switchPage('search')
 audio.paused?audio.play():audio.pause();
 }
 function syncPlayBtn(){
-const oa=document.querySelector('.fmOnAir');if(oa)oa.textContent=fmPlaying&&!audio.paused?'ON AIR · 播放中':'私人电台';
+const ft=document.querySelector('.fmText b');if(ft)ft.innerHTML='私人FM'+(fmPlaying&&!audio.paused?'<span class="fmOnAir">ON AIR · 播放中</span>':'');
 $('miniPlay').innerHTML=audio.paused?PLAY:PAUSE;
 $('playBtn').innerHTML=audio.paused?BIGPLAY:BIGPAUSE;
 $('now').classList.toggle('paused',audio.paused);
