@@ -38,8 +38,18 @@ textarea,input,select{width:100%;font-size:16px;padding:13px;border:1.5px solid 
 .sheet .tag{font-size:12px;padding:2px 8px}
 .panel .card{animation:none}
 @media (prefers-reduced-motion:reduce){.viewport,.dot{transition:none}}.ver{text-align:center;color:#9aa79e;font-size:12px;padding:14px 0 4px}.avatar{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,#17705a,#b8862b);color:#fff;display:grid;place-items:center;font-size:21px;font-weight:800}
+.homeWrap{height:calc(100dvh - 238px);display:flex;flex-direction:column;gap:8px;overflow:hidden}
+.homeWrap .card{margin:0;padding:10px 14px}
+.homeTop{display:grid;grid-template-columns:1.2fr .8fr;gap:8px}
+.homeTop h2{font-size:17px;margin:0 0 4px}.homeTop p{margin:2px 0;font-size:13.5px;line-height:1.45}
+.homeTop .big{font-size:25px;white-space:nowrap}
+.homePeople{display:grid;grid-template-columns:1fr 1fr;gap:8px;flex:1;min-height:0}
+.homePeople .person{padding:8px 10px;display:flex;align-items:center;gap:8px;cursor:pointer}
+.homePeople .avatar{width:34px;height:34px;border-radius:11px;font-size:16px;flex:none}
+.homePeople b{font-size:16px}.homePeople .muted{font-size:12px}
+.homePeople .tag{margin-left:auto;font-size:11px;padding:2px 7px;white-space:nowrap}
 </style></head><body>
-<header><h1>保单管家</h1><div class="sub">能不能报，一眼看清 · v2026.12.23.1655</div></header>
+<header><h1>保单管家</h1><div class="sub">能不能报，一眼看清 · v2026.12.23.1700</div></header>
 <div class="chips" id="chips"></div>
 <main class="wrap" id="main"></main>
 <nav><button data-v="home" class="on">首页</button><button data-v="import">导入保单</button><button data-v="ai">AI 建议</button></nav>
@@ -69,7 +79,17 @@ const PEOPLE=[
  tags:["众安免健告","质子重离子 100 万","癌症特药 52 种"],gap:"2027 年 4 月前办衔接",
  no:["2 万以内只报 30%","没走医保，一分不报","门诊不报","牙科不报","体检、康复不报","美容不报","精神、心理不报","遗传、先天不报","境外不报"],
  old:"一般旧病能报。只 5 大类不报：肿瘤占位、肝硬化肾病 4 期以上、冠心病心梗脑梗脑出血、带并发症的高血压糖尿病、慢阻肺帕金森癫痫脊柱病。单纯高血压、单纯糖尿病、妇科旧病能报。",
- ai:"2027 年 4 月前换超越保，续 10 年。"}];
+ ai:"2027 年 4 月前换超越保，续 10 年。"},
+{id:"quanliang",name:"程全亮",role:"爷爷",cover:"住院费，最高报 300 万",amount:300,unit:"万",self:"2 万内只报 30%",fee:"年费 2,356 元",expire:"2027-05-03",renew:"不保证续保",
+ tags:["众安全能保免健告","质子重离子 100 万","癌症特药 52 种"],gap:"2027 年 5 月到期",
+ no:["2 万以内只报 30%","没走医保，一分不报","门诊不报","二级以下/私立特需不报","等待期 30 天不报","投保前的意外不报"],
+ old:"一般旧病能报。只 5 大类不报：肿瘤占位、肝硬化肾病 4 期以上、冠心病心梗脑梗脑出血、带并发症的高血压糖尿病、慢阻肺帕金森癫痫脊柱病。单纯高血压、单纯糖尿病能报。",
+ ai:"免健告。没走医保一分不报，记住。"},
+{id:"chaoshu",name:"解朝淑",role:"奶奶",cover:"住院费，最高报 300 万",amount:300,unit:"万",self:"2 万内只报 30%",fee:"年费 2,088 元",expire:"2027-05-03",renew:"不保证续保",
+ tags:["众安全能保免健告","质子重离子 100 万","癌症特药 52 种"],gap:"2027 年 5 月到期",
+ no:["2 万以内只报 30%","没走医保，一分不报","门诊不报","二级以下/私立特需不报","等待期 30 天不报","投保前的意外不报"],
+ old:"一般旧病能报。只 5 大类不报：肿瘤占位、肝硬化肾病 4 期以上、冠心病心梗脑梗脑出血、带并发症的高血压糖尿病、慢阻肺帕金森癫痫脊柱病。单纯高血压、单纯糖尿病、妇科旧病能报。",
+ ai:"免健告。没走医保一分不报，记住。"}];
 let view="home",person=null;
 const main=document.getElementById("main"),chips=document.getElementById("chips");
 const esc=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -109,15 +129,16 @@ ${c.old?`<h3>以前的病</h3><p style="line-height:1.7">${esc(c.old)}</p>`:""}<
 <button class="btn btn2" onclick="delImp(${i})">删掉这张</button></div>`}
 function delImp(i){let a=imported();a.splice(i,1);localStorage.setItem("policyImported",JSON.stringify(a));render()}
 function render(){renderChips();
- if(view==="home"){main.innerHTML=`
- <div class="card warn"><h2>最要紧</h2><p>夫妻没重疾险。</p><p>2027 年 5 月集中到期，别断。</p><p>奶奶 2027 年 4 月前办衔接。</p></div>
+ if(view==="home"){main.innerHTML=`<div class="homeWrap">
+ <div class="homeTop"><div class="card warn"><h2>最要紧</h2><p>夫妻没重疾险。</p><p>2027 年 5 月集中到期，别断。</p><p>爸妈奶奶 4 月前办衔接。</p></div>
  <div class="card"><div class="muted">全家年保费约</div><div class="big"><span id="fee">0</span><small> 元</small></div>
- <p>距奶奶到期 ${flip(days("2027-05-03"))} 天</p><p class="muted">车险：三者 300 万，乘客 1 万/座，太低。</p></div>
- ${PEOPLE.map(p=>`<div class="card person" onclick="showPerson('${p.id}')"><div style="display:flex;gap:12px;align-items:center"><div class="avatar">${p.name[0]}</div><div><b style="font-size:19px">${p.name}</b><div class="muted">${p.cover}</div></div></div><span class="tag ${p.gap.includes("齐")?"":"red"}">${p.gap}</span></div>`).join("")}
- ${imported().map(cardImported).join("")}`;
- roll(document.getElementById("fee"),6952);return}
+ <p>距到期 ${flip(days("2027-05-03"))} 天</p><p class="muted">车险乘客 1 万/座，太低。</p></div></div>
+ <div class="homePeople">
+ ${PEOPLE.map(p=>`<div class="card person" onclick="showPerson('${p.id}')"><div class="avatar">${p.name[0]}</div><div><b>${p.name}</b><div class="muted">${p.amount} 万 · ${p.role}</div></div><span class="tag ${p.gap.includes("齐")?"":"red"}">${p.gap.includes("齐")?"齐了":p.gap.includes("重疾")?"缺重疾":"5月到期"}</span></div>`).join("")}
+ </div></div>`;
+ roll(document.getElementById("fee"),11396);return}
  if(view==="person"){pIndex=Math.max(0,PEOPLE.findIndex(x=>x.id===person));person=PEOPLE[pIndex].id;
-  main.innerHTML=`<div class="dots" aria-label="五个人">${PEOPLE.map((p,i)=>`<button class="dot ${i===pIndex?'on':''}" aria-label="${p.name}" onclick="goPerson(${i})"></button>`).join("")}</div>
+  main.innerHTML=`<div class="dots" aria-label="全家人">${PEOPLE.map((p,i)=>`<button class="dot ${i===pIndex?'on':''}" aria-label="${p.name}" onclick="goPerson(${i})"></button>`).join("")}</div>
   <p class="swipeHint">左右滑，换人看</p>
   <div class="viewport" id="viewport" tabindex="0"><div class="track" id="track">
   ${PEOPLE.map(p=>{let mine=imported().map((c,i)=>[c,i]).filter(([c])=>c.name===p.name);return `<section class="panel" aria-label="${p.name}">
