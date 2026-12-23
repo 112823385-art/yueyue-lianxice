@@ -18,7 +18,16 @@ nav button{flex:1;background:none;border:0;color:#bcd2ca;font-size:15px;font-wei
 textarea,input,select{width:100%;font-size:16px;padding:13px;border:1.5px solid #d8d2c2;border-radius:15px;background:#fffdf7}
 .btn{width:100%;border:0;background:#0e6b52;color:#fff;font-size:18px;font-weight:800;padding:15px;border-radius:17px;margin-top:12px;transition:.15s}
 .btn2{background:#e9e2d0;color:#40534c}.hide{display:none}img.prev{max-width:100%;border-radius:14px;margin-top:10px}
-.person{display:flex;justify-content:space-between;align-items:center;cursor:pointer}.avatar{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,#17705a,#b8862b);color:#fff;display:grid;place-items:center;font-size:21px;font-weight:800}
+.person{display:flex;justify-content:space-between;align-items:center;cursor:pointer}
+.dots{display:flex;justify-content:center;align-items:center;gap:7px;padding:10px 0 2px}
+.dot{width:8px;height:8px;padding:0;border:0;border-radius:99px;background:#c9c2ae;transition:width .35s cubic-bezier(.2,1.4,.3,1),background .25s}
+.dot.on{width:26px;background:#b8862b}
+.swipeHint{text-align:center;color:#8a938c;font-size:13px;margin:5px 0 0}
+.viewport{overflow:hidden;touch-action:pan-y;transition:height .38s cubic-bezier(.2,1.2,.3,1)}
+.track{display:flex;align-items:flex-start;will-change:transform}
+.panel{flex:0 0 100%;min-width:0;padding:0 1px}
+.panel .card{animation:none}
+@media (prefers-reduced-motion:reduce){.viewport,.dot{transition:none}}.avatar{width:48px;height:48px;border-radius:16px;background:linear-gradient(145deg,#17705a,#b8862b);color:#fff;display:grid;place-items:center;font-size:21px;font-weight:800}
 </style></head><body>
 <header><h1>保单管家</h1><div class="sub">能不能报，一眼看清</div></header>
 <div class="chips" id="chips"></div>
@@ -59,7 +68,41 @@ function flip(n){return `<span class="flip">${String(n).split("").map(x=>`<b>${x
 function roll(el,to){let t0=performance.now();function f(t){let p=Math.min(1,(t-t0)/900);el.textContent=Math.round(to*(1-Math.pow(1-p,3)));if(p<1)requestAnimationFrame(f)}requestAnimationFrame(f)}
 function imported(){try{return JSON.parse(localStorage.getItem("policyImported")||"[]")}catch{return[]}}
 function renderChips(){chips.innerHTML=PEOPLE.map(p=>`<button class="chip ${person===p.id?'on':''}" onclick="showPerson('${p.id}')">${p.name}</button>`).join("")}
-function showPerson(id){person=id;view="person";syncNav();render()}
+let pIndex=0;
+function showPerson(id){let i=PEOPLE.findIndex(p=>p.id===id);if(i<0)return;
+ if(view==="person"&&document.getElementById("track")){goPerson(i,true);return}
+ pIndex=i;person=id;view="person";syncNav();render();window.scrollTo({top:0,behavior:"smooth"})}
+function syncPersonUI(){person=PEOPLE[pIndex].id;renderChips();
+ document.querySelectorAll(".dot").forEach((d,i)=>d.classList.toggle("on",i===pIndex))}
+function setTrack(dx=0,animate=false){let vp=document.getElementById("viewport"),tr=document.getElementById("track");if(!vp||!tr)return;
+ let w=vp.clientWidth;tr.style.transition=animate?"transform .46s cubic-bezier(.18,1.32,.28,1)":"none";
+ tr.style.transform=`translate3d(${-pIndex*w+dx}px,0,0)`;
+ let panel=tr.children[pIndex];if(panel)vp.style.height=panel.offsetHeight+"px"}
+function rollCurrent(){let panel=document.querySelectorAll(".panel")[pIndex];let el=panel?.querySelector(".amt");if(el)roll(el,+el.dataset.amount)}
+function goPerson(i,animate=true){pIndex=Math.max(0,Math.min(PEOPLE.length-1,i));syncPersonUI();setTrack(0,animate);rollCurrent()}
+function bindSwipe(){let vp=document.getElementById("viewport");if(!vp)return;
+ let startX=0,startY=0,dx=0,dy=0,dragging=false,locked=false,dead=false,lastX=0,lastT=0,vel=0,moved=false;
+ vp.addEventListener("pointerdown",e=>{if(e.button!==undefined&&e.button!==0)return;
+  startX=lastX=e.clientX;startY=e.clientY;dx=dy=vel=0;dragging=true;locked=false;dead=false;moved=false;lastT=performance.now()});
+ vp.addEventListener("pointermove",e=>{if(!dragging||dead)return;
+  dx=e.clientX-startX;dy=e.clientY-startY;
+  if(!locked){if(Math.abs(dx)<8&&Math.abs(dy)<8)return;
+   if(Math.abs(dy)>Math.abs(dx)*1.15){dead=true;dragging=false;setTrack(0,true);return}
+   locked=true;moved=true;try{vp.setPointerCapture(e.pointerId)}catch{}}
+  let now=performance.now(),dt=Math.max(8,now-lastT);vel=Math.max(-2,Math.min(2,.75*vel+.25*((e.clientX-lastX)/dt)));lastX=e.clientX;lastT=now;
+  let pull=dx;if((pIndex===0&&dx>0)||(pIndex===PEOPLE.length-1&&dx<0))pull=dx*.34;
+  setTrack(pull,false);e.preventDefault()});
+ function end(e){if(!dragging)return;dragging=false;
+  if(!locked){setTrack(0,true);return}
+  let w=vp.clientWidth,projected=dx+vel*190,target=pIndex;
+  if(projected<-w*.2||(vel<-.45&&dx<-28))target=pIndex+1;
+  else if(projected>w*.2||(vel>.45&&dx>28))target=pIndex-1;
+  goPerson(target,true);
+  if(moved){let kill=ev=>{ev.preventDefault();ev.stopPropagation()};vp.addEventListener("click",kill,{capture:true,once:true});
+   setTimeout(()=>vp.removeEventListener("click",kill,true),350)}}
+ vp.addEventListener("pointerup",end);vp.addEventListener("pointercancel",end);
+ vp.addEventListener("keydown",e=>{if(e.key==="ArrowLeft")goPerson(pIndex-1);if(e.key==="ArrowRight")goPerson(pIndex+1)})}
+window.addEventListener("resize",()=>{if(view==="person")setTrack(0,false)});
 function syncNav(){document.querySelectorAll("nav button").forEach(b=>b.classList.toggle("on",b.dataset.v===view||(view==="person"&&b.dataset.v==="home")))}
 document.querySelectorAll("nav button").forEach(b=>b.onclick=()=>{view=b.dataset.v;if(view==="home")person=null;syncNav();render()});
 function cardImported(c,i){return `<div class="card"><span class="tag amber">新导入</span><h2>${esc(c.name||"待确认")} · ${esc(c.product||"保单待确认")}</h2>
@@ -78,18 +121,23 @@ function render(){renderChips();
  ${PEOPLE.map(p=>`<div class="card person" onclick="showPerson('${p.id}')"><div style="display:flex;gap:12px;align-items:center"><div class="avatar">${p.name[0]}</div><div><b style="font-size:19px">${p.name}</b><div class="muted">${p.cover}</div></div></div><span class="tag ${p.gap.includes("齐")?"":"red"}">${p.gap}</span></div>`).join("")}
  ${imported().map(cardImported).join("")}`;
  roll(document.getElementById("fee"),6952);return}
- if(view==="person"){let p=PEOPLE.find(x=>x.id===person);let mine=imported().map((c,i)=>[c,i]).filter(([c])=>c.name===p.name);
- main.innerHTML=`<div class="card"><div class="muted">${p.role}</div><h2 style="font-size:28px">${p.name}</h2>
- <p>${p.cover}</p><div class="big"><span id="amt">0</span> ${p.unit}</div>
- <p><span class="tag amber">自己掏：${p.self}</span><span class="tag">${p.fee}</span></p>
- <p>到期 ${p.expire} · ${p.renew}</p><p>还剩 ${flip(days(p.expire.length>7?p.expire:p.expire+"-03"))} 天</p>
- <p>${p.tags.map(t=>`<span class="tag">${t}</span>`).join("")}</p></div>
- <div class="card"><h2>不能报</h2><ul>${p.no.map(x=>`<li>${x}</li>`).join("")}</ul>
- <h3>以前的病</h3><p style="line-height:1.7">${p.old}</p></div>
- <div class="card"><h2>怎么报</h2><ol><li>先报案</li><li>留发票、清单、病历</li><li>先走医保，再 App 上传</li></ol>
- <p><b>AI 一句：</b>${p.ai}</p></div>
- ${mine.map(([c,i])=>cardImported(c,i)).join("")}`;
- roll(document.getElementById("amt"),p.amount);return}
+ if(view==="person"){pIndex=Math.max(0,PEOPLE.findIndex(x=>x.id===person));person=PEOPLE[pIndex].id;
+  main.innerHTML=`<div class="dots" aria-label="五个人">${PEOPLE.map((p,i)=>`<button class="dot ${i===pIndex?'on':''}" aria-label="${p.name}" onclick="goPerson(${i})"></button>`).join("")}</div>
+  <p class="swipeHint">左右滑，换人看</p>
+  <div class="viewport" id="viewport" tabindex="0"><div class="track" id="track">
+  ${PEOPLE.map(p=>{let mine=imported().map((c,i)=>[c,i]).filter(([c])=>c.name===p.name);return `<section class="panel" aria-label="${p.name}">
+  <div class="card"><div class="muted">${p.role}</div><h2 style="font-size:28px">${p.name}</h2>
+  <p>${p.cover}</p><div class="big"><span class="amt" data-amount="${p.amount}">${p.amount}</span> ${p.unit}</div>
+  <p><span class="tag amber">自己掏：${p.self}</span><span class="tag">${p.fee}</span></p>
+  <p>到期 ${p.expire} · ${p.renew}</p><p>还剩 ${flip(days(p.expire.length>7?p.expire:p.expire+"-03"))} 天</p>
+  <p>${p.tags.map(t=>`<span class="tag">${t}</span>`).join("")}</p></div>
+  <div class="card"><h2>不能报</h2><ul>${p.no.map(x=>`<li>${x}</li>`).join("")}</ul>
+  <h3>以前的病</h3><p style="line-height:1.7">${p.old}</p></div>
+  <div class="card"><h2>怎么报</h2><ol><li>先报案</li><li>留发票、清单、病历</li><li>先走医保，再 App 上传</li></ol>
+  <p><b>AI 一句：</b>${p.ai}</p></div>
+  ${mine.map(([c,i])=>cardImported(c,i)).join("")}</section>`}).join("")}
+  </div></div>`;
+  renderChips();bindSwipe();requestAnimationFrame(()=>{setTrack(0,false);rollCurrent()});return}
  if(view==="import"){main.innerHTML=`<div class="card"><h2>导入保单</h2>
  <p class="muted">选 PDF、图片，或粘贴文字。自动生成卡。认不出标待确认，不编。</p>
  <input type="file" id="file" accept=".pdf,.txt,image/*">
