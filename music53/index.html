@@ -75,6 +75,32 @@ body{font-family:-apple-system,"PingFang SC",sans-serif;background:#fff;color:#0
 .mini button#miniLoop{padding:8px 4px;color:#c7c7cc;position:relative}
 .mini button#miniLoop.on{color:#fa2d48}
 .mini button#miniLoop .loop1{position:absolute;right:0;bottom:2px;font-size:9px;font-weight:800;line-height:1}
+.mini button#miniKtv{padding:8px 4px;color:#c7c7cc}
+.mini button#miniKtv:active{color:#8e8e93}
+#ktv{position:fixed;inset:0;z-index:40;display:none;color:#fff;background:radial-gradient(120% 90% at 50% 0%,#2a1038 0%,#12071f 55%,#070310 100%);overflow:hidden}
+#ktv.on{display:block}
+#ktvIn{height:100%;max-width:560px;margin:0 auto;padding:calc(14px + env(safe-area-inset-top)) 24px calc(18px + env(safe-area-inset-bottom));display:flex;flex-direction:column}
+.ktvHead{display:flex;align-items:center;gap:14px}
+#ktvBack{width:38px;height:38px;border-radius:50%;border:0;background:rgba(255,255,255,.12);color:#fff;display:flex;align-items:center;justify-content:center;cursor:pointer;flex:none}
+.ktvHead b{font-size:30px;font-weight:800;letter-spacing:.02em;text-shadow:0 0 18px rgba(255,45,120,.75),0 0 42px rgba(255,45,120,.4)}
+.ktvSub{margin:8px 0 4px 52px;color:rgba(255,255,255,.55);font-size:13px}
+#ktvList{flex:1;display:flex;flex-direction:column;justify-content:space-evenly;padding:6px 2px}
+.ktvSong{cursor:pointer;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;padding:4px 0;transition:transform .15s}
+.ktvSong:active{transform:scale(.97)}
+.ktvSong b{display:block;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ktvSong span{display:block;margin-top:2px;font-size:13px;color:rgba(255,255,255,.55)}
+.ktvSong:nth-child(odd){text-align:left}
+.ktvSong:nth-child(even){text-align:right}
+.ktvSong.c0 b{color:#ff5c8a;text-shadow:0 0 16px rgba(255,45,120,.85),0 0 40px rgba(255,45,120,.45)}
+.ktvSong.c1 b{color:#4de3ff;text-shadow:0 0 16px rgba(0,200,255,.85),0 0 40px rgba(0,200,255,.45)}
+.ktvSong.c2 b{color:#ffd60a;text-shadow:0 0 16px rgba(255,200,0,.8),0 0 40px rgba(255,200,0,.4)}
+.ktvSong.c3 b{color:#c39bff;text-shadow:0 0 16px rgba(160,90,255,.85),0 0 40px rgba(160,90,255,.45)}
+.ktvSong.c4 b{color:#5cff9d;text-shadow:0 0 16px rgba(0,255,140,.75),0 0 40px rgba(0,255,140,.4)}
+.ktvSong.c5 b{color:#ff9f43;text-shadow:0 0 16px rgba(255,140,0,.85),0 0 40px rgba(255,140,0,.45)}
+.ktvFoot{text-align:center;color:rgba(255,255,255,.4);font-size:12px;padding-top:6px}
+.ktvLoad{text-align:center;font-size:26px;font-weight:800;color:#ff5c8a;text-shadow:0 0 18px rgba(255,45,120,.8);animation:ktvPulse 1.2s ease-in-out infinite}
+@keyframes ktvPulse{0%,100%{opacity:.45}50%{opacity:1}}
+@media (prefers-reduced-motion:reduce){.ktvLoad{animation:none}}
 #now{position:fixed;inset:0;z-index:30;display:none;color:#fff;overflow:hidden;background:#171017}
 #now.on{display:block}
 #nowbg{position:absolute;inset:-40px;background-size:cover;background-position:center;filter:blur(50px) brightness(.55) saturate(1.4)}
@@ -150,12 +176,20 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height
 
 <div class="mini" id="mini">
 <img id="miniArt" alt="" referrerpolicy="no-referrer"><div class="mm"><b id="miniTitle">未在播放</b><span id="miniArtist">搜一首歌开始</span></div>
+<button id="miniKtv" aria-label="KTV推荐"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="2.5" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0013 0M12 17.5V21M8.5 21h7"/></svg></button>
 <button id="miniPlay" aria-label="播放暂停"></button>
 <button id="miniLoop" aria-label="单曲循环"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M17 2.5l3 3-3 3"/><path d="M3 12.5v-1a4 4 0 014-4h13"/><path d="M7 21.5l-3-3 3-3"/><path d="M21 11.5v1a4 4 0 01-4 4H4"/></svg><span class="loop1">1</span></button>
 <button id="miniNext" aria-label="下一首"><svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><path d="M6 5l8 7-8 7z"/><rect x="15.5" y="5" width="2.6" height="14" rx="1"/></svg></button>
 </div>
 
 
+
+<div id="ktv"><div id="ktvIn">
+<div class="ktvHead"><button id="ktvBack" aria-label="返回"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5L8 12l6.5 7"/></svg></button><b>今晚唱什么</b></div>
+<div class="ktvSub">按你的喜好挑的 · 点歌名开唱</div>
+<div id="ktvList"></div>
+<div class="ktvFoot">退出再进来，换一批新歌</div>
+</div></div>
 
 <div id="now"><div id="nowbg"></div><div id="nowin">
 <div class="grab" id="grab"></div>
@@ -852,6 +886,52 @@ if(v==='off'){clearSleep();toast('定时已关闭')}
 else if(v==='end')setSleepEndOfSong();
 else setSleepMinutes(+v);
 });
+/* v5.9 · 私人FM + KTV:淡麦克风入口,霓虹大字歌名,每次进入按QQ喜好换一批 */
+let ktvSongs=[],ktvBusy=false;
+function ktvRaw(q,reason){return{song:q.songName,singer:q.singerName,album:'QQ音乐',rid:'QQ_'+q.songMid,qqMid:q.songMid,qqUrl:q.songH5Url,picture:q.picture||'',_kw:q.songName+' '+q.singerName,_n:1,_reason:reason}}
+async function loadKTV(){
+if(ktvBusy)return;ktvBusy=true;
+$('ktvList').innerHTML='<div class="ktvLoad">挑歌中…</div>';
+const pool=[];
+const addAll=list=>(list||[]).forEach(x=>{if(x&&x.song&&x.singer)pool.push(x)});
+try{
+const [radio,daily]=await Promise.allSettled([qqPost('/qq/radio',{}),qqPost('/qq/daily',{})]);
+if(radio.status==='fulfilled')addAll((radio.value.songs||[]).map(q=>ktvRaw(q,'KTV')));
+if(daily.status==='fulfilled')addAll((daily.value.songs||[]).map(q=>ktvRaw(q,'KTV')));
+}catch(e){}
+addAll(aiSongs);addAll(recoAll);addAll(reco);addAll(liked);addAll(recent);
+const bad=/伴奏|翻唱|cover|铃声|片段|live|现场|dj|纯音乐|助眠|白噪音/i;
+const seen=new Set(),cand=[];
+pool.forEach(x=>{
+const k=norm(x.song)+'|'+norm(x.singer);
+if(seen.has(k)||bad.test(x.song)||x.song.length>14)return;
+seen.add(k);cand.push(x);
+});
+const topSingers=(qqHabit&&qqHabit.topSingers)||[],topSongs=(qqHabit&&qqHabit.topSongs)||[];
+const scored=cand.map(x=>{
+let sc=Math.random()*4;
+if(liked.some(y=>norm(y.song)===norm(x.song)))sc+=3;
+if(topSongs.some(n=>norm(n)===norm(x.song)))sc+=3;
+if(topSingers.some(n=>singerScore(n,x.singer)>=1))sc+=2;
+if(recent.some(y=>norm(y.song)===norm(x.song)))sc+=1;
+return{x,sc};
+}).sort((a,b)=>b.sc-a.sc);
+ktvSongs=scored.slice(0,6).map(o=>o.x);
+ktvBusy=false;
+if(!ktvSongs.length){$('ktvList').innerHTML='<div class="ktvLoad">这批没挑出来<br>退出再进来试试</div>';return}
+$('ktvList').innerHTML=ktvSongs.map((x,i)=>{
+const len=x.song.length,fs=len<=4?46:(len<=6?40:(len<=8?34:29));
+return `<div class="ktvSong c${i%6}" data-i="${i}"><b style="font-size:${fs}px">${esc(x.song)}</b><span>${esc(x.singer)}</span></div>`;
+}).join('');
+document.querySelectorAll('.ktvSong').forEach(el=>el.onclick=()=>{
+const i=+el.dataset.i;if(!ktvSongs[i])return;
+fmPlaying=false;dailyPlaying=false;queue=ktvSongs.slice();
+$('ktv').classList.remove('on');
+toast('开唱：'+ktvSongs[i].song);playAt(i);
+});
+}
+$('miniKtv').onclick=e=>{e.stopPropagation();$('ktv').classList.add('on');loadKTV()};
+$('ktvBack').onclick=()=>$('ktv').classList.remove('on');
 function switchPage(p){if(p!=='listen'&&p!=='search')p='listen';
 document.querySelectorAll('.page').forEach(el=>el.classList.toggle('on',el.id==='pg-'+p));
 window.scrollTo(0,0);
@@ -864,5 +944,5 @@ let debounce;$('kw').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(sea
 try{aiSongs=JSON.parse(localStorage.getItem('tingge5.ai')||'[]')}catch(e){aiSongs=[]}
 syncPlayBtn();renderAll();loadReco();loadAI();loadQQHabit();
 (function(){try{if(!/^https?:$/.test(location.protocol)||sessionStorage.getItem('tingge5.checked'))return;sessionStorage.setItem('tingge5.checked','1');
-fetch(location.pathname+'?_check='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/v5\.(\d+) · 私人FM/);if(m&&+m[1]>6)location.replace(location.pathname+'?v='+Date.now())}).catch(()=>{})}catch(e){}})();
+fetch(location.pathname+'?_check='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/v5\.(\d+) · 私人FM/);if(m&&+m[1]>9)location.replace(location.pathname+'?v='+Date.now())}).catch(()=>{})}catch(e){}})();
 </script></body></html>
