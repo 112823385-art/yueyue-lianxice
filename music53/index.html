@@ -260,6 +260,55 @@ const fmt=t=>isFinite(t)?Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(
 const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const realPic=s=>s.picture&&!/logo/.test(s.picture)?s.picture:'';
 const picSize=(s,n)=>realPic(s).replace('/800/','/'+n+'/');
+/* v5.10 · 私人FM + 意境海报:大海报按歌名意境匹配高清氛围图(不绑专辑),迷你小图同步,加载失败回退专辑图 */
+const MOOD_THEMES=[
+[/海|浪|潮|岛|帆|港|渔|沙滩/,['1507525428034-b723cf961d3e','1439405326854-014607f694d7','1505118380757-91f5f5632de0']],
+[/路|远方|旅行|公路|火车|车站|流浪|漂泊|天涯|出发|故乡|回家|平凡/,['1469854523086-cc02fe5d8800','1449965408869-eaa3f722e40d','1470071459604-3b5ec3a7fe05']],
+[/夜|星|月|梦|晚安|凌晨|失眠|男孩|孤独|寂寞/,['1519681393784-d120267933ba','1502134249126-9f3755a50d78','1470229722913-7c0e2dbbafd3']],
+[/雨|泪|哭|伤|痛|遗憾|后来|十年|分手|离开|错过|怀念|回忆/,['1515694346937-94d85e41e6f0','1470071459604-3b5ec3a7fe05','1439066615861-d1af74d74000']],
+[/城|街|霓虹|都市|北京|上海|广州|深圳|成都|重庆|西安|南京|杭州|武汉/,['1477959858617-67f85cf4f1df','1449824913935-59a10b8d2000','1514565131-fce0801e5785']],
+[/山|峰|云|天|飞|自由|天空|翅膀|风/,['1506905925346-21bda4d32df4','1464822759023-fed622ff2c3b','1495616811223-4d98c6e9c869']],
+[/晴|阳|光|夏|热|火|燃|青春|年少|少年|女孩/,['1470252649378-9c29740c9fa8','1490750967868-88aa4486c946','1507525428034-b723cf961d3e']],
+[/花|春|樱|桃|玫瑰|芬芳|浪漫/,['1522383225653-ed111181a951','1490750967868-88aa4486c946']],
+[/秋|叶|枫|落叶|黄昏|夕阳|晚霞/,['1507371341162-763b5e419408','1470252649378-9c29740c9fa8','1495616811223-4d98c6e9c869']],
+[/冬|雪|冰|冷|寒/,['1418985991508-e47386d96a71','1519681393784-d120267933ba']],
+[/林|森|树|草原|田野|乡/,['1441974231531-c6227db76b6e','1448375240586-882707db888b','1470252649378-9c29740c9fa8']],
+[/河|湖|江|水|溪|泉/,['1439066615861-d1af74d74000','1501785888041-af3ef285b470']],
+[/沙漠|荒|戈壁|西域/,['1473580044384-7ba9967e16a0','1469854523086-cc02fe5d8800']],
+[/爱|恋|心|情|吻|拥抱|温柔|甜蜜|喜欢你|告白/,['1518199266791-5375a83190b7','1495474472287-4d71bcdd2085','1522383225653-ed111181a951']],
+[/朋友|兄弟|一起|我们|江湖|酒|干杯|岁月|人生|江湖/,['1493225457124-a3eb161ffa5f','1511671782779-c97d3d27a1d4','1470229722913-7c0e2dbbafd3']]
+];
+const MOOD_GENERAL=['1501785888041-af3ef285b470','1519681393784-d120267933ba','1469854523086-cc02fe5d8800','1477959858617-67f85cf4f1df','1506905925346-21bda4d32df4','1495616811223-4d98c6e9c869','1441974231531-c6227db76b6e','1439405326854-014607f694d7'];
+const moodCache={},moodReady=new Set();
+const moodKey=song=>song.rid||((song.song||'')+'|'+(song.singer||''));
+function moodPic(song,w){
+if(!song)return'';
+const key=moodKey(song);
+if(!moodCache[key]){
+const text=(song.song||'')+' '+(song.album||'');
+let pool=MOOD_GENERAL;
+for(const[re,ids]of MOOD_THEMES){if(re.test(text)){pool=ids;break}}
+const id=pool[Math.floor(Math.random()*pool.length)];
+moodCache[key]='https://images.unsplash.com/photo-'+id+'?auto=format&fit=crop&w=1200&q=80';
+}
+return moodCache[key].replace('w=1200','w='+(w||1200));
+}
+function preloadMood(song){
+if(!song)return;const key=moodKey(song);
+if(moodReady.has(key))return;
+const pre=new Image();
+pre.onload=()=>{moodReady.add(key);
+const fm=document.querySelector('.fmBg');if(fm&&fm.dataset.mkey===key)fm.src=moodPic(song,1200);
+const cur=queue[idx];
+if(cur&&moodKey(cur)===key){$('miniArt').src=moodPic(song,300);$('nowart').src=moodPic(song,1000);$('nowbg').style.backgroundImage=`url("${moodPic(song,1200)}")`}
+};
+pre.src=moodPic(song,1200);
+}
+document.addEventListener('error',e=>{
+const t=e.target;
+if(t&&t.tagName==='IMG'&&t.dataset&&t.dataset.fb&&t.src!==t.dataset.fb)t.src=t.dataset.fb;
+},true);
+
 function status(t){$('status').textContent=t||'';$('nowstatus').textContent=t||''}
 function songRow(s,i,list){
 const on=queue[idx]&&s.rid===queue[idx].rid;
@@ -291,9 +340,9 @@ attachLongPress(row,()=>openSheet(song(),play));
 }
 function renderListen(){
 const fmSong=(fmPlaying&&queue[idx])?queue[idx]:(aiSongs[0]||queue[idx]||reco[0]||recoAll[0]);
-const fmCover=fmSong?picSize(fmSong,800):'';
+const fmFallback=fmSong?picSize(fmSong,800):'';const fmCover=fmSong?(moodReady.has(moodKey(fmSong))?moodPic(fmSong,1200):fmFallback):'';if(fmSong)preloadMood(fmSong);
 const onAir=fmPlaying&&!audio.paused;
-$('fmWrap').innerHTML=`<div class="fmArt" id="fmCard">${fmCover?`<img class="fmBg" src="${esc(fmCover)}" referrerpolicy="no-referrer">`:''}<div class="fmShade"></div><button class="fmRadio${dailyPlaying&&idx>=0&&!audio.paused?' dailyOn':''}" id="fmRadioBtn" aria-label="播放QQ每日推荐"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><path d="M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M6 18a8.5 8.5 0 010-12M18 6a8.5 8.5 0 010 12"/></svg></button><div class="fmText"><b>私人FM${onAir?'<span class="fmOnAir">ON AIR · 播放中</span>':''}</b><span id="aiWhy">${esc(aiWhyText)}</span></div><button class="fmRefresh" id="fmRefresh" aria-label="换一批">换一批</button><span class="fmPlay" id="fmPlayBtn">${fmPlaying&&!audio.paused?'<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>':'<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" style="margin-left:3px"><path d="M7 4.5v15l13-7.5z"/></svg>'}</span></div>`;
+$('fmWrap').innerHTML=`<div class="fmArt" id="fmCard">${fmCover?`<img class="fmBg" src="${esc(fmCover)}" data-fb="${esc(fmFallback)}" data-mkey="${esc(fmSong?moodKey(fmSong):'')}" referrerpolicy="no-referrer">`:''}<div class="fmShade"></div><button class="fmRadio${dailyPlaying&&idx>=0&&!audio.paused?' dailyOn':''}" id="fmRadioBtn" aria-label="播放QQ每日推荐"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/><path d="M8.5 15.5a5 5 0 010-7M15.5 8.5a5 5 0 010 7M6 18a8.5 8.5 0 010-12M18 6a8.5 8.5 0 010 12"/></svg></button><div class="fmText"><b>私人FM${onAir?'<span class="fmOnAir">ON AIR · 播放中</span>':''}</b><span id="aiWhy">${esc(aiWhyText)}</span></div><button class="fmRefresh" id="fmRefresh" aria-label="换一批">换一批</button><span class="fmPlay" id="fmPlayBtn">${fmPlaying&&!audio.paused?'<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>':'<svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor" style="margin-left:3px"><path d="M7 4.5v15l13-7.5z"/></svg>'}</span></div>`;
 $('fmCard').onclick=async e=>{
 if(e.target.closest('#fmRefresh,#fmRadioBtn'))return;
 if(Date.now()<suppressClickUntil)return;
@@ -725,10 +774,10 @@ ensureAudible(audio);startPlay(token);status('');
 old.pause();old.removeAttribute('src');old.dataset.rid='';old.load();ensureAudible(standby);
 }else if(cached){switchMode='同元素';ensureAudible(audio);audio.src=cached;startPlay(token);status('')}
 $('miniTitle').textContent=s.song;$('miniArtist').textContent=s.singer;
-$('miniArt').src=realPic(s);
+$('miniArt').dataset.fb=realPic(s);$('miniArt').src=moodReady.has(moodKey(s))?moodPic(s,300):realPic(s);preloadMood(s);
 $('nowTitle').textContent=s.song;$('nowArtist').textContent=s.singer;
-$('nowart').src=realPic(s);
-$('nowbg').style.backgroundImage=realPic(s)?`url("${realPic(s)}")`:'linear-gradient(180deg,#5b2333,#171017)';
+$('nowart').dataset.fb=realPic(s);$('nowart').src=moodReady.has(moodKey(s))?moodPic(s,1000):realPic(s);
+$('nowbg').style.backgroundImage=`url("${moodReady.has(moodKey(s))?moodPic(s,1200):realPic(s)}")`;
 recent=[s].concat(recent.filter(r=>r.rid!==s.rid)).slice(0,30);
 plays[s.rid]=(plays[s.rid]||0)+1;localStorage.setItem('tingge5.plays',JSON.stringify(plays));
 localStorage.setItem('tingge5.recent',JSON.stringify(recent));
@@ -737,7 +786,7 @@ if(!document.hidden)renderAll();loadLyrics(s);
 if(!cached)tryAttempt(token);
 prepareNext();
 if('mediaSession' in navigator){
-navigator.mediaSession.metadata=new MediaMetadata({title:s.song,artist:s.singer,album:s.album||'',artwork:realPic(s)?[{src:realPic(s),sizes:'800x800',type:'image/jpeg'}]:[]});
+navigator.mediaSession.metadata=new MediaMetadata({title:s.song,artist:s.singer,album:s.album||'',artwork:[{src:moodPic(s,800),sizes:'800x800',type:'image/jpeg'}]});
 navigator.mediaSession.setActionHandler('play',()=>{wantPlay=true;ensureAudible(audio);audio.play()});
 navigator.mediaSession.setActionHandler('pause',()=>{wantPlay=false;audio.pause()});
 navigator.mediaSession.setActionHandler('nexttrack',next);
@@ -887,6 +936,7 @@ else if(v==='end')setSleepEndOfSong();
 else setSleepMinutes(+v);
 });
 /* v5.9 · 私人FM + KTV:淡麦克风入口,霓虹大字歌名,每次进入按QQ喜好换一批 */
+/* v5.10 · 私人FM 意境海报版 */
 let ktvSongs=[],ktvBusy=false;
 function ktvRaw(q,reason){return{song:q.songName,singer:q.singerName,album:'QQ音乐',rid:'QQ_'+q.songMid,qqMid:q.songMid,qqUrl:q.songH5Url,picture:q.picture||'',_kw:q.songName+' '+q.singerName,_n:1,_reason:reason}}
 async function loadKTV(){
@@ -944,5 +994,5 @@ let debounce;$('kw').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(sea
 try{aiSongs=JSON.parse(localStorage.getItem('tingge5.ai')||'[]')}catch(e){aiSongs=[]}
 syncPlayBtn();renderAll();loadReco();loadAI();loadQQHabit();
 (function(){try{if(!/^https?:$/.test(location.protocol)||sessionStorage.getItem('tingge5.checked'))return;sessionStorage.setItem('tingge5.checked','1');
-fetch(location.pathname+'?_check='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/v5\.(\d+) · 私人FM/);if(m&&+m[1]>9)location.replace(location.pathname+'?v='+Date.now())}).catch(()=>{})}catch(e){}})();
+fetch(location.pathname+'?_check='+Date.now(),{cache:'no-store'}).then(r=>r.text()).then(t=>{const m=t.match(/v5\.(\d+) · 私人FM/);if(m&&+m[1]>10)location.replace(location.pathname+'?v='+Date.now())}).catch(()=>{})}catch(e){}})();
 </script></body></html>
