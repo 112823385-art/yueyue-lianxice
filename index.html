@@ -264,6 +264,29 @@
       .review-banner button { flex-shrink: 0; border-radius: 999px; background: var(--surface); padding: 7px 14px; font-size: 13px; color: var(--text); }
       .progress-line { margin-top: 8px; height: 6px; border-radius: 999px; background: var(--surface-soft); overflow: hidden; }
       .progress-line div { height: 100%; border-radius: 999px; background: var(--accent); transition: width .3s ease; }
+      /* 做过遍数徽章 + 锁题 + 爱心 + 总览格（2026-12-26） */
+      .q-meta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+      .repeat-badge { margin-left: auto; font-size: 15px; font-weight: 800; padding: 5px 14px; border-radius: 999px; color: #fff; letter-spacing: .02em; box-shadow: 0 2px 8px rgba(0,0,0,.18); }
+      .repeat-badge.t1 { background: #2e9e5b; }
+      .repeat-badge.t2 { background: #d99a16; }
+      .repeat-badge.t3 { background: #d81b60; }
+      .q-card.locked { border: 3px solid #d81b60; box-shadow: 0 0 0 4px rgba(216,27,96,.15); }
+      .lock-banner { margin-top: 14px; border-radius: 16px; background: #d81b60; color: #fff; padding: 12px 16px; font-size: 16px; font-weight: 800; text-align: center; }
+      .overview-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 10px; }
+      .overview-cell { border-radius: 14px; padding: 8px 2px 6px; text-align: center; background: var(--surface-soft); border: 2px solid transparent; }
+      .overview-cell .idx { display: block; font-size: 11px; color: var(--dim); }
+      .overview-cell .cnt { display: block; font-size: 22px; font-weight: 800; line-height: 1.15; }
+      .overview-cell .unit { display: block; font-size: 11px; color: var(--dim); }
+      .overview-cell.t0 { border: 2px dashed #c9c2b8; color: #b7aea1; background: transparent; }
+      .overview-cell.t1 { background: #e2f3e8; color: #1e7a43; }
+      .overview-cell.t2 { background: #fdf0d3; color: #9a6b08; }
+      .overview-cell.t3 { background: #fde3ee; color: #c2185b; }
+      .overview-cell.now { border-color: var(--accent-deep); }
+      .heart-layer { position: fixed; inset: 0; pointer-events: none; z-index: 90; overflow: hidden; }
+      .heart-big { position: absolute; left: 50%; top: 62%; font-size: 150px; transform: translate(-50%,-50%) scale(.3); animation: heartFloat 1.6s ease-out forwards; filter: drop-shadow(0 10px 24px rgba(216,27,96,.45)); }
+      .heart-small { position: absolute; animation: heartTrail 1.6s ease-out forwards; opacity: 0; }
+      @keyframes heartFloat { 0% { transform: translate(-50%,-50%) scale(.3); opacity: 0; } 18% { opacity: 1; transform: translate(-50%,-58%) scale(1.15); } 35% { transform: translate(-50%,-72%) scale(1); } 100% { transform: translate(-50%,-190%) scale(1.05) rotate(-8deg); opacity: 0; } }
+      @keyframes heartTrail { 0% { opacity: 0; transform: translateY(0) scale(.6); } 25% { opacity: 1; } 100% { opacity: 0; transform: translateY(-46vh) scale(1.1) rotate(14deg); } }
       .quiz-foot { margin-top: 16px; text-align: center; font-size: 12px; color: var(--faint); }
 
       .feedback { margin-top: 16px; }
@@ -1197,6 +1220,47 @@
       return sessionView(store.session);
     }
 
+    /* 做过遍数（2026-12-26）：数本地 attempts 里该题历史条数 */
+    function attemptCountOf(qid) {
+      var n = 0;
+      store.attempts.forEach(function (a) { if (a.qid === qid) n++; });
+      return n;
+    }
+    function repeatTier(n) { return n >= 3 ? 3 : n === 2 ? 2 : n === 1 ? 1 : 0; }
+    function repeatBadgeHTML(qid) {
+      var n = attemptCountOf(qid);
+      if (n < 1) return "";
+      return '<span class="repeat-badge t' + repeatTier(n) + '">做过 ' + n + ' 遍</span>';
+    }
+    function overviewGridHTML(st) {
+      var h = '<section class="card" style="margin-top:16px" aria-label="本组每题做过几遍"><p style="margin:0;font-weight:800">本组 ' + st.items.length + ' 题 · 每题做过几遍</p><div class="overview-grid">';
+      st.items.forEach(function (it, i) {
+        var n = attemptCountOf(it.qid);
+        h += '<div class="overview-cell t' + repeatTier(n) + (i === st.index && !st.finished ? " now" : "") + '"><span class="idx">第' + (i + 1) + '题</span><span class="cnt num">' + n + '</span><span class="unit">遍</span></div>';
+      });
+      return h + "</div></section>";
+    }
+    function showHeart() {
+      var layer = document.createElement("div");
+      layer.className = "heart-layer";
+      var big = document.createElement("div");
+      big.className = "heart-big"; big.textContent = "\u2764\uFE0F";
+      layer.appendChild(big);
+      var marks = ["\u2764\uFE0F", "\uD83D\uDC96", "\u2728", "\u2B50", "\uD83D\uDC97"];
+      for (var i = 0; i < 14; i++) {
+        var sp = document.createElement("span");
+        sp.className = "heart-small";
+        sp.textContent = marks[i % marks.length];
+        sp.style.left = (18 + Math.random() * 64) + "%";
+        sp.style.top = (52 + Math.random() * 22) + "%";
+        sp.style.fontSize = (20 + Math.random() * 26) + "px";
+        sp.style.animationDelay = (Math.random() * 0.45) + "s";
+        layer.appendChild(sp);
+      }
+      document.body.appendChild(layer);
+      setTimeout(function () { layer.remove(); }, 1750);
+    }
+
     /** 提交一题：本机判题 + 记账一步完成（答对发币、错题入本、连对与庆祝档位）。 */
     function submitAnswer(qid, given, day) {
       var sess = store.session;
@@ -1209,9 +1273,13 @@
       var q = hit.question;
 
       var correct = gradeQuestion(q, given);
-      item.answered = true;
-      item.correct = correct;
-      item.given = given;
+      var priorCount = attemptCountOf(q.id);
+      var locked = !correct && priorCount >= 2;
+      if (!locked) {
+        item.answered = true;
+        item.correct = correct;
+        item.given = given;
+      }
 
       var context = sess.kind === "review" ? "review" : sess.kind === "practice" ? "practice" : sess.kind === "daily" ? "daily" : (item.role === "new" ? "gate" : "retry");
       store.attempts.push({ qid: q.id, chapterId: hit.chapterId, kp: q.kp, correct: correct ? 1 : 0, context: context, day: day, at: Date.now() });
@@ -1244,7 +1312,7 @@
         } else {
           store.wrongBook[q.id] = { qid: q.id, chapterId: hit.chapterId, kp: q.kp, stage: 0, nextDueDay: addDays(day, 7), wrongCount: 1, addedDay: day };
         }
-        if ((sess.kind === "gate" || sess.kind === "daily") && item.role === "new") {
+        if (!locked && (sess.kind === "gate" || sess.kind === "daily") && item.role === "new") {
           var retryItem = makeItem(q.id, "retry");
           if (retryItem) st.items.push(retryItem);
           st.retried.push(q.id);
@@ -1264,10 +1332,10 @@
         }
       }
 
-      st.index += 1;
+      if (!locked) st.index += 1;
       var awards = claimGoalAwards(day);
 
-      if (st.index >= st.items.length) {
+      if (!locked && st.index >= st.items.length) {
         st.finished = true;
         var answered = st.items.filter(function (i) { return i.answered; });
         var newItems = answered.filter(function (i) { return i.role === "new"; });
@@ -1292,7 +1360,8 @@
 
       save();
       return {
-        correct: correct, coinsEarned: coinsEarned, streak: st.streak, celebration: celebration,
+        correct: correct, locked: locked, priorCount: priorCount, heart: correct && priorCount >= 3,
+        coinsEarned: coinsEarned, streak: st.streak, celebration: celebration,
         answerDisplay: q.answerDisplay, steps: q.steps, variantQueued: variantQueued,
         awards: awards, session: sessionView(sess), coins: coinBalance()
       };
@@ -1761,6 +1830,7 @@
       });
       h += "</div></section>";
       if (home.wrongTotal > 0) h += '<p class="home-foot">错题本里还有 ' + home.wrongTotal + " 道题在等复习</p>";
+      h += '<p class="home-foot">v2026.12.26 · 做过遍数标记版</p>';
       h += "</div>";
       return h;
     }
@@ -1850,9 +1920,10 @@
         : cur.role === "variant" ? "同类变式 · 换个数字再练"
         : cur.role === "review" ? "错题复习" : null;
 
-      h += '<section class="card q-card" data-swipe-zone="1">'
+      h += '<section class="card q-card' + (fb && fb.locked ? " locked" : "") + '" data-swipe-zone="1">'
         + '<div class="q-meta"><span>' + esc(cur.kp) + "</span><span aria-hidden=\"true\">·</span><span>" + esc(cur.difficulty) + "</span>"
-        + (roleLabel ? '<span class="q-role">' + roleLabel + "</span>" : "") + "</div>"
+        + (roleLabel ? '<span class="q-role">' + roleLabel + "</span>" : "") + repeatBadgeHTML(cur.qid) + "</div>"
+        + (fb && fb.locked ? '<div class="lock-banner">必须做对才能继续</div>' : "")
         + '<div class="q-stem">' + mathSpan(cur.stem) + "</div>";
 
       if (cur.type === "choice" && cur.options) {
@@ -1917,10 +1988,16 @@
           h += '<p class="fb-award num">' + esc(a.label) + " +" + a.coins + " 金币</p>";
         });
         var isLast = st.finished;
-        h += '<button type="button" class="btn-dark" style="margin-top:16px" data-action="next">' + (isLast ? "看看成绩" : "下一题") + "</button>";
+        if (fb.locked) {
+          h += '<button type="button" class="btn-primary" style="margin-top:16px" data-action="retry-locked">再做一次 · 做对才放行</button>'
+            + '<button type="button" class="btn-dark" style="margin-top:10px;opacity:.45" disabled>下一题（锁住）</button>';
+        } else {
+          h += '<button type="button" class="btn-dark" style="margin-top:16px" data-action="next">' + (isLast ? "看看成绩" : "下一题") + "</button>";
+        }
         h += "</section>";
       }
 
+      h += overviewGridHTML(st);
       h += '<p class="quiz-foot">' + (soundOn() ? "" : "已静音 · ") + "左滑下一道 · 右滑回看 · 中途离开回来从这一题继续。</p>";
       h += "</div>";
       return h;
@@ -1948,7 +2025,8 @@
         h += '<p class="kicker">错题复习完成</p>'
           + '<p class="msg">这轮复习答对 ' + right + " / " + scored.length + " 道。<br>答对的题会推迟下次复习，答错的会回到一周后。</p>";
       }
-      h += '<button type="button" class="btn-primary" data-action="exit-quiz">回到首页</button></div>';
+      h += overviewGridHTML(st);
+      h += '<button type="button" class="btn-primary" style="margin-top:16px" data-action="exit-quiz">回到首页</button></div>';
       return h;
     }
 
@@ -2174,7 +2252,10 @@
         quiz.reviewIndex = nextIdx >= curIdx ? null : nextIdx;
         setAppHTML(quizHTML(), true); window.scrollTo(0, 0); return;
       }
-      if (quiz.feedback) { doNext(); return; }
+      if (quiz.feedback) {
+        if (quiz.feedback.locked) { showSwipeToast("必须做对才能继续"); if (navigator.vibrate) navigator.vibrate(15); return; }
+        doNext(); return;
+      }
       showSwipeToast("先做完这道");
       if (navigator.vibrate) navigator.vibrate(15);
     }
@@ -2228,7 +2309,7 @@
       }
       quiz.answeredItem = answeredItem;
       quiz.feedback = {
-        correct: res.correct, streak: res.streak, coinsEarned: res.coinsEarned,
+        correct: res.correct, locked: !!res.locked, heart: !!res.heart, streak: res.streak, coinsEarned: res.coinsEarned,
         awards: res.awards, variantQueued: res.variantQueued,
         answerDisplay: res.answerDisplay, steps: res.steps
       };
@@ -2238,6 +2319,7 @@
         setTimeout(function () { sfxCoin(); }, 60);
       }
       setAppHTML(quizHTML(), true);
+      if (res.heart) showHeart();
       // 趁她看解析的间隙，把下一题的公式预渲染好，切题零等待
       prewarmIdle(currentItemOf(sess.state));
       var cel = celebrationForStreak(res.streak, res.correct);
@@ -2254,7 +2336,7 @@
       }
     }
     function doNext() {
-      if (!quiz || !quiz.feedback) return;
+      if (!quiz || !quiz.feedback || quiz.feedback.locked) return;
       sfxTap();
       stopSpeaking();
       speechError = null;
@@ -2350,6 +2432,16 @@
       }
       else if (action === "submit") { doSubmit(); }
       else if (action === "next") { doNext(); }
+      else if (action === "retry-locked") {
+        if (!quiz || !quiz.feedback || !quiz.feedback.locked) return;
+        sfxTap(); stopSpeaking(); speechError = null;
+        quiz.feedback = null; quiz.answeredItem = null; quiz.selected = null; quiz.fillText = "";
+        var sess2 = store.session;
+        var item2 = sess2 ? currentItemOf(sess2.state) : null;
+        quiz.partAnswers = [];
+        if (item2) { var hit2 = QUESTION_MAP.get(item2.qid); if (hit2 && hit2.question.type === "steps" && hit2.question.parts) quiz.partAnswers = hit2.question.parts.map(function () { return null; }); }
+        setAppHTML(quizHTML(), true); window.scrollTo(0, 0);
+      }
       else if (action === "back-current") { if (quiz) { quiz.reviewIndex = null; setAppHTML(quizHTML(), true); window.scrollTo(0, 0); } }
       else if (action === "dismiss-swipe-hint") { markSwipeHintSeen(); setAppHTML(quizHTML(), true); }
       else if (action === "abandon") {
@@ -2585,6 +2677,16 @@
       }
     };
 
+    var perQ = {};
+    attempts.forEach(function (a) { perQ[a.qid] = (perQ[a.qid] || 0) + 1; });
+    var countsArr = Object.keys(perQ).map(function (k) { return perQ[k]; }).sort(function (a, b) { return b - a; });
+    var repeatCounts = {
+      counts: countsArr,
+      ge2: countsArr.filter(function (n) { return n >= 2; }).length,
+      ge3: countsArr.filter(function (n) { return n >= 3; }).length,
+      max: countsArr.length ? countsArr[0] : 0
+    };
+
     return {
       deviceId: deviceId(),
       sentAt: new Date().toISOString(),
@@ -2598,6 +2700,7 @@
       coins: { balance: coinBalance() },
       dueWrong: due,
       repeat: repeat,
+      repeatCounts: repeatCounts,
       history: history
     };
   }
