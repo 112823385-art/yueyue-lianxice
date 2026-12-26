@@ -270,6 +270,20 @@
       .repeat-badge.t1 { background: #2e9e5b; }
       .repeat-badge.t2 { background: #d99a16; }
       .repeat-badge.t3 { background: #d81b60; }
+      .wrong-badge { font-size: 15px; font-weight: 800; padding: 5px 14px; border-radius: 999px; letter-spacing: .02em; }
+      .wrong-badge.w0 { background: #e8e2d9; color: #a79c8d; }
+      .wrong-badge.w1 { background: #f08300; color: #fff; box-shadow: 0 2px 8px rgba(240,131,0,.35); }
+      .wrong-badge.w2 { background: #d81b60; color: #fff; font-size: 16px; padding: 6px 16px; box-shadow: 0 3px 12px rgba(216,27,96,.45); }
+      .lock-banner .lock-sub { display: block; margin-top: 4px; font-size: 13px; font-weight: 600; opacity: .92; }
+      .overview-summary { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+      .overview-chip { font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px; }
+      .overview-chip.c2 { background: #d81b60; color: #fff; }
+      .overview-chip.c1 { background: #fdeeda; color: #b35c00; }
+      .overview-chip.c0 { background: #e2f3e8; color: #1e7a43; }
+      .overview-chip.cn { border: 1.5px dashed #c9c2b8; color: #a79c8d; }
+      .overview-cell .wrong-line { display: block; white-space: nowrap; font-size: 10.5px; font-weight: 800; line-height: 1.3; }
+      .overview-cell .wrong-line.w1 { color: #e67300; }
+      .overview-cell .wrong-line.w2 { color: #d81b60; }
       .q-card.locked { border: 3px solid #d81b60; box-shadow: 0 0 0 4px rgba(216,27,96,.15); }
       .lock-banner { margin-top: 14px; border-radius: 16px; background: #d81b60; color: #fff; padding: 12px 16px; font-size: 16px; font-weight: 800; text-align: center; }
       .overview-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 10px; }
@@ -1232,11 +1246,40 @@
       if (n < 1) return "";
       return '<span class="repeat-badge t' + repeatTier(n) + '">做过 ' + n + ' 遍</span>';
     }
+    /* 错过遍数（2026-12-26）：数 attempts 里该题答错条数 */
+    function wrongCountOf(qid) {
+      var n = 0;
+      store.attempts.forEach(function (a) { if (a.qid === qid && !a.correct) n++; });
+      return n;
+    }
+    function wrongTier(m) { return m >= 2 ? 2 : m === 1 ? 1 : 0; }
+    function wrongBadgeHTML(qid) {
+      var m = wrongCountOf(qid);
+      var marks = m >= 2 ? "\u2717\u2717 " : m === 1 ? "\u2717 " : "";
+      return '<span class="wrong-badge w' + wrongTier(m) + '">' + marks + '错过 ' + m + ' 遍</span>';
+    }
     function overviewGridHTML(st) {
-      var h = '<section class="card" style="margin-top:16px" aria-label="本组每题做过几遍"><p style="margin:0;font-weight:800">本组 ' + st.items.length + ' 题 · 每题做过几遍</p><div class="overview-grid">';
+      var ge2 = 0, eq1 = 0, clean = 0, notDone = 0;
+      st.items.forEach(function (it) {
+        var n = attemptCountOf(it.qid), m = wrongCountOf(it.qid);
+        if (n < 1) notDone++;
+        else if (m >= 2) ge2++;
+        else if (m === 1) eq1++;
+        else clean++;
+      });
+      var h = '<section class="card" style="margin-top:16px" aria-label="本组每题做过几遍错过几遍"><p style="margin:0;font-weight:800">本组 ' + st.items.length + ' 题 · 遍数 + 错数总览</p>'
+        + '<div class="overview-summary">'
+        + '<span class="overview-chip c2">错 2 遍以上 · ' + ge2 + ' 题</span>'
+        + '<span class="overview-chip c1">错 1 遍 · ' + eq1 + ' 题</span>'
+        + '<span class="overview-chip c0">没错过 · ' + clean + ' 题</span>'
+        + '<span class="overview-chip cn">没做过 · ' + notDone + ' 题</span></div>'
+        + '<div class="overview-grid">';
       st.items.forEach(function (it, i) {
-        var n = attemptCountOf(it.qid);
-        h += '<div class="overview-cell t' + repeatTier(n) + (i === st.index && !st.finished ? " now" : "") + '"><span class="idx">第' + (i + 1) + '题</span><span class="cnt num">' + n + '</span><span class="unit">遍</span></div>';
+        var n = attemptCountOf(it.qid), m = wrongCountOf(it.qid);
+        h += '<div class="overview-cell t' + repeatTier(n) + (i === st.index && !st.finished ? " now" : "") + '"><span class="idx">第' + (i + 1) + '题</span>'
+          + (n < 1 ? '<span class="cnt">没做</span>' : '<span class="cnt num">' + n + ' 遍</span>')
+          + (m >= 1 ? '<span class="wrong-line w' + wrongTier(m) + '">' + (m >= 2 ? "\u2717\u2717" : "\u2717") + ' 错' + m + '遍</span>' : "")
+          + '</div>';
       });
       return h + "</div></section>";
     }
@@ -1274,7 +1317,8 @@
 
       var correct = gradeQuestion(q, given);
       var priorCount = attemptCountOf(q.id);
-      var locked = !correct && priorCount >= 2;
+      var priorWrong = wrongCountOf(q.id);
+      var locked = !correct; /* 错题锁（2026-12-26）：错过≥1遍含本次刚答错，答错锁住做对才放行 */
       if (!locked) {
         item.answered = true;
         item.correct = correct;
@@ -1360,7 +1404,7 @@
 
       save();
       return {
-        correct: correct, locked: locked, priorCount: priorCount, heart: correct && priorCount >= 3,
+        correct: correct, locked: locked, priorCount: priorCount, wrongCount: priorWrong + (correct ? 0 : 1), heart: correct && priorCount >= 3,
         coinsEarned: coinsEarned, streak: st.streak, celebration: celebration,
         answerDisplay: q.answerDisplay, steps: q.steps, variantQueued: variantQueued,
         awards: awards, session: sessionView(sess), coins: coinBalance()
@@ -1830,7 +1874,7 @@
       });
       h += "</div></section>";
       if (home.wrongTotal > 0) h += '<p class="home-foot">错题本里还有 ' + home.wrongTotal + " 道题在等复习</p>";
-      h += '<p class="home-foot">v2026.12.26 · 做过遍数标记版</p>';
+      h += '<p class="home-foot">v2026.12.26.2 · 错遍数标记版</p>';
       h += "</div>";
       return h;
     }
@@ -1922,8 +1966,8 @@
 
       h += '<section class="card q-card' + (fb && fb.locked ? " locked" : "") + '" data-swipe-zone="1">'
         + '<div class="q-meta"><span>' + esc(cur.kp) + "</span><span aria-hidden=\"true\">·</span><span>" + esc(cur.difficulty) + "</span>"
-        + (roleLabel ? '<span class="q-role">' + roleLabel + "</span>" : "") + repeatBadgeHTML(cur.qid) + "</div>"
-        + (fb && fb.locked ? '<div class="lock-banner">必须做对才能继续</div>' : "")
+        + (roleLabel ? '<span class="q-role">' + roleLabel + "</span>" : "") + repeatBadgeHTML(cur.qid) + wrongBadgeHTML(cur.qid) + "</div>"
+        + (fb && fb.locked ? '<div class="lock-banner">\uD83D\uDD12 错题必须做对才能继续<span class="lock-sub">这题错过 ' + (fb.wrongCount || wrongCountOf(cur.qid)) + ' 遍了，看完解析重新作答，做对了才解锁下一题</span></div>' : "")
         + '<div class="q-stem">' + mathSpan(cur.stem) + "</div>";
 
       if (cur.type === "choice" && cur.options) {
@@ -2253,7 +2297,7 @@
         setAppHTML(quizHTML(), true); window.scrollTo(0, 0); return;
       }
       if (quiz.feedback) {
-        if (quiz.feedback.locked) { showSwipeToast("必须做对才能继续"); if (navigator.vibrate) navigator.vibrate(15); return; }
+        if (quiz.feedback.locked) { showSwipeToast("错题必须做对才能继续"); if (navigator.vibrate) navigator.vibrate(15); return; }
         doNext(); return;
       }
       showSwipeToast("先做完这道");
@@ -2309,7 +2353,7 @@
       }
       quiz.answeredItem = answeredItem;
       quiz.feedback = {
-        correct: res.correct, locked: !!res.locked, heart: !!res.heart, streak: res.streak, coinsEarned: res.coinsEarned,
+        correct: res.correct, locked: !!res.locked, wrongCount: res.wrongCount, heart: !!res.heart, streak: res.streak, coinsEarned: res.coinsEarned,
         awards: res.awards, variantQueued: res.variantQueued,
         answerDisplay: res.answerDisplay, steps: res.steps
       };
@@ -2686,6 +2730,15 @@
       ge3: countsArr.filter(function (n) { return n >= 3; }).length,
       max: countsArr.length ? countsArr[0] : 0
     };
+    var perWrong = {};
+    attempts.forEach(function (a) { if (!a.correct) perWrong[a.qid] = (perWrong[a.qid] || 0) + 1; });
+    var wrongArr = Object.keys(perWrong).map(function (k) { return perWrong[k]; }).sort(function (a, b) { return b - a; });
+    var wrongCounts = {
+      counts: wrongArr,
+      ge1: wrongArr.length,
+      ge2: wrongArr.filter(function (n) { return n >= 2; }).length,
+      max: wrongArr.length ? wrongArr[0] : 0
+    };
 
     return {
       deviceId: deviceId(),
@@ -2701,6 +2754,7 @@
       dueWrong: due,
       repeat: repeat,
       repeatCounts: repeatCounts,
+      wrongCounts: wrongCounts,
       history: history
     };
   }
